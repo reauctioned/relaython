@@ -10,7 +10,8 @@ export default {
         slateBg: '#0B0F17',
         slateCard: '#0F172A',
         slateBorder: '#1E293B',
-        emeraldAccent: '#224b55',
+        emeraldAccent: '#10B981',
+        technergyTeal: '#224b55',
       },
       fontFamily: {
         sans: ['"Plus Jakarta Sans"', '"Inter"', 'system-ui', 'sans-serif'],

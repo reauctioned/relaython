@@ -32,15 +32,15 @@ export default function Header({
         {/* Top Row: Brand Identity + Token Harness + Brand Vault */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#224b55]/15 border border-[#224b55]/40 flex items-center justify-center shadow-[0_0_20px_rgba(34,75,85,0.2)]">
-              <Cpu className="w-5 h-5 text-[#224b55]" />
+            <div className="w-10 h-10 rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 flex items-center justify-center shadow-[0_0_20px_rgba(34,75,85,0.2)]">
+              <Cpu className="w-5 h-5 text-[#10B981]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-base font-extrabold tracking-tight text-white">
-                  TECHNERGY <span className="text-[#224b55]">ENGINE</span>
+                  TECHNERGY <span className="text-[#10B981]">ENGINE</span>
                 </span>
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-[#224b55]/10 text-[#224b55] border border-[#224b55]/30">
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/30">
                   <ShieldCheck className="w-3 h-3" />
                   Brand-Safe Harness
                 </span>
@@ -65,7 +65,7 @@ export default function Header({
                 <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${
-                      tokenPercent >= 80 ? 'bg-amber-400' : 'bg-[#224b55]'
+                      tokenPercent >= 80 ? 'bg-amber-400' : 'bg-[#10B981]'
                     }`}
                     style={{ width: `${tokenPercent}%` }}
                   />
@@ -102,9 +102,9 @@ export default function Header({
 
             <button
               onClick={onOpenBrandVault}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 border border-[#1E293B] hover:border-[#224b55]/50 text-xs font-semibold text-slate-100 transition-all"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 border border-[#1E293B] hover:border-[#10B981]/50 text-xs font-semibold text-slate-100 transition-all"
             >
-              <Palette className="w-4 h-4 text-[#224b55]" />
+              <Palette className="w-4 h-4 text-[#10B981]" />
               <span>Brand Vault</span>
             </button>
           </div>
@@ -113,7 +113,7 @@ export default function Header({
         {/* Bottom Row: Tone Matrix Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E293B]/70">
           <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Sliders className="w-3.5 h-3.5 text-[#224b55]" />
+            <Sliders className="w-3.5 h-3.5 text-[#10B981]" />
             <span className="font-mono uppercase text-[11px] tracking-wider text-slate-300">
               Tone Matrix:
             </span>
@@ -128,7 +128,7 @@ export default function Header({
                   onClick={() => onToneChange(tone.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
                     isSelected
-                      ? 'bg-[#224b55] text-[#0B0F17] font-semibold shadow-[0_0_16px_rgba(34,75,85,0.35)]'
+                      ? 'bg-[#10B981] text-[#0B0F17] font-semibold shadow-[0_0_16px_rgba(34,75,85,0.35)]'
                       : 'bg-[#0F172A]/80 text-slate-300 border border-[#1E293B] hover:border-slate-600 hover:text-white'
                   }`}
                 >
@@ -140,7 +140,7 @@ export default function Header({
           </div>
 
           <div className="hidden xl:flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
-            <Sparkles className="w-3.5 h-3.5 text-[#224b55]" />
+            <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
             <span>
               Cadence:{' '}
               <span className="text-slate-200">

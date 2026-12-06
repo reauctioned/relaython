@@ -68,7 +68,7 @@ export default function CampaignDashboard({
       {/* Numbered Section Anchor */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#224b55]/15 text-[#224b55] border border-[#224b55]/30">
+          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
             01
           </span>
           <div>
@@ -83,7 +83,7 @@ export default function CampaignDashboard({
 
         <button
           onClick={() => setIsModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#224b55] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold transition-all shadow-[0_0_20px_rgba(34,75,85,0.25)]"
+          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold transition-all shadow-[0_0_20px_rgba(34,75,85,0.25)]"
         >
           <Plus className="w-4 h-4" />
           <span>New Campaign Template</span>
@@ -99,7 +99,7 @@ export default function CampaignDashboard({
               key={tpl.id}
               onClick={() => onSelectTemplate(tpl)}
               className={`glass-panel glass-panel-hover rounded-2xl p-5 cursor-pointer flex flex-col justify-between gap-4 ${
-                isSelected ? 'border-[#224b55] ring-1 ring-[#224b55]/40' : ''
+                isSelected ? 'border-[#10B981] ring-1 ring-[#10B981]/40' : ''
               }`}
             >
               <div className="space-y-3">
@@ -108,7 +108,7 @@ export default function CampaignDashboard({
                     {tpl.tier}
                   </span>
                   <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-[#224b55]" />
+                    <ShieldCheck className="w-3 h-3 text-[#10B981]" />
                     {tpl.avgSafetyScore}%
                   </span>
                 </div>
@@ -142,7 +142,7 @@ export default function CampaignDashboard({
                     e.stopPropagation();
                     onLaunchTemplate(tpl);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#224b55]/15 hover:bg-[#224b55] text-[#224b55] hover:text-[#0B0F17] font-semibold transition-colors"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981] text-[#10B981] hover:text-[#0B0F17] font-semibold transition-colors"
                 >
                   <Play className="w-3 h-3" />
                   <span>Load</span>
@@ -162,7 +162,7 @@ export default function CampaignDashboard({
           >
             <div className="flex items-center justify-between pb-3 border-b border-[#1E293B]">
               <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#224b55]" />
+                <Layers className="w-4 h-4 text-[#10B981]" />
                 <h3 className="text-sm font-bold text-white">Create Campaign Template</h3>
               </div>
               <button
@@ -185,7 +185,7 @@ export default function CampaignDashboard({
                   placeholder="e.g., Q4 Enterprise AI Benchmark Series"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  className="w-full h-9 px-3 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#224b55] focus:outline-none"
+                  className="w-full h-9 px-3 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#10B981] focus:outline-none"
                 />
               </div>
 
@@ -198,7 +198,7 @@ export default function CampaignDashboard({
                   placeholder="Describe the output format, B-roll pacing, and conversion CTA..."
                   value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  className="w-full p-3 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#224b55] focus:outline-none"
+                  className="w-full p-3 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#10B981] focus:outline-none"
                 />
               </div>
 
@@ -210,7 +210,7 @@ export default function CampaignDashboard({
                   <select
                     value={form.tier}
                     onChange={(e) => setForm({ ...form, tier: e.target.value })}
-                    className="w-full h-9 px-2.5 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#224b55] focus:outline-none"
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#10B981] focus:outline-none"
                   >
                     {TIER_OPTIONS.map((t) => (
                       <option key={t} value={t}>
@@ -227,7 +227,7 @@ export default function CampaignDashboard({
                   <select
                     value={form.tone}
                     onChange={(e) => setForm({ ...form, tone: e.target.value })}
-                    className="w-full h-9 px-2.5 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#224b55] focus:outline-none"
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#0B0F17] border border-[#1E293B] text-white focus:border-[#10B981] focus:outline-none"
                   >
                     {TONE_PRESETS.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -240,7 +240,7 @@ export default function CampaignDashboard({
 
               <div>
                 <label className="block text-slate-300 font-semibold mb-1.5">
-                  Video Credit Cap: <span className="font-mono text-[#224b55]">{form.creditCap} credits</span>
+                  Video Credit Cap: <span className="font-mono text-[#10B981]">{form.creditCap} credits</span>
                 </label>
                 <input
                   type="range"
@@ -249,7 +249,7 @@ export default function CampaignDashboard({
                   step={5}
                   value={form.creditCap}
                   onChange={(e) => setForm({ ...form, creditCap: Number(e.target.value) })}
-                  className="w-full accent-[#224b55]"
+                  className="w-full accent-[#10B981]"
                 />
               </div>
 
@@ -267,7 +267,7 @@ export default function CampaignDashboard({
                         onClick={() => togglePlatform(p)}
                         className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-all ${
                           active
-                            ? 'bg-[#224b55]/15 border-[#224b55] text-[#224b55]'
+                            ? 'bg-[#10B981]/15 border-[#10B981] text-[#10B981]'
                             : 'bg-[#0B0F17] border-[#1E293B] text-slate-400'
                         }`}
                       >
@@ -290,7 +290,7 @@ export default function CampaignDashboard({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#224b55] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold flex items-center gap-1.5"
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span>Save Template</span>

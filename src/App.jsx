@@ -20,7 +20,18 @@ import {
   Film,
   KeyRound,
   Settings,
+  ScrollText,
+  ImagePlus,
+  Pencil,
+  Upload,
+  ZoomIn,
+  ZoomOut,
+  UserPlus,
+  Trash2,
+  Shield,
 } from 'lucide-react';
+import IdeaBoard from './components/IdeaBoard';
+import VideoWorkspace from './components/VideoWorkspace';
 
 const TONES = [
   'Corporate Authoritative',
@@ -30,6 +41,17 @@ const TONES = [
 ];
 
 const TEMPLATE_STORAGE_KEY = 'technergy.templates.v1';
+const TEAM_STORAGE_KEY = 'technergy.team.v1';
+const ACCESS_LEVELS = ['Viewer', 'Editor', 'Manager'];
+
+function loadTeam() {
+  try {
+    const stored = window.localStorage.getItem(TEAM_STORAGE_KEY);
+    return stored ? JSON.parse(stored) : [];
+  } catch {
+    return [];
+  }
+}
 
 const DEFAULT_TEMPLATES = [
   {
@@ -63,6 +85,14 @@ export default function App() {
   const [sortBy, setSortBy] = useState('date');
 
   const [templates, setTemplates] = useState(loadTemplates);
+  const [team, setTeam] = useState(loadTeam);
+  const [teamEmail, setTeamEmail] = useState('');
+  const [teamRole, setTeamRole] = useState('Editor');
+  const [teamTemplateAccess, setTeamTemplateAccess] = useState([]);
+  const [coverDraft, setCoverDraft] = useState(null);
+  const [coverZoom, setCoverZoom] = useState(1);
+  const [coverPosition, setCoverPosition] = useState({ x: 50, y: 50 });
+  const [coverError, setCoverError] = useState('');
 
   useEffect(() => {
     try {
@@ -71,6 +101,14 @@ export default function App() {
       console.error('Unable to save campaign templates locally.', error);
     }
   }, [templates]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(team));
+    } catch (error) {
+      console.error('Unable to save team members locally.', error);
+    }
+  }, [team]);
 
   // Selected template for the Workspace view (null = list view)
   const [selectedTemplateId, setSelectedTemplateId] = useState(null);
@@ -124,6 +162,56 @@ export default function App() {
     navigator.clipboard?.writeText(id);
     setCopiedId(true);
     setTimeout(() => setCopiedId(false), 1500);
+  };
+
+  const addTeamMember = (event) => {
+    event.preventDefault();
+    const email = teamEmail.trim().toLowerCase();
+    if (!email || team.some((member) => member.email === email)) return;
+    setTeam((members) => [...members, {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      email,
+      role: teamRole,
+      templateIds: teamRole === 'Manager' ? templates.map((template) => template.id) : teamTemplateAccess,
+      status: 'Active',
+    }]);
+    setTeamEmail('');
+    setTeamTemplateAccess([]);
+  };
+
+  const updateTeamMember = (memberId, updates) => {
+    setTeam((members) => members.map((member) => member.id === memberId ? { ...member, ...updates } : member));
+  };
+
+  const openCoverCrop = (file) => {
+    if (!file) return;
+    const supportedTypes = ['image/png', 'image/gif', 'image/jpeg', 'image/webp'];
+    if (!supportedTypes.includes(file.type)) {
+      setCoverError('Use a PNG, GIF, JPG, or WEBP image.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setCoverError('The cover image must be 10 MB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCoverError('');
+      setCoverDraft(String(reader.result));
+      setCoverZoom(1);
+      setCoverPosition({ x: 50, y: 50 });
+    };
+    reader.onerror = () => setCoverError('This image could not be opened. Try another file.');
+    reader.readAsDataURL(file);
+  };
+
+  const saveCoverCrop = () => {
+    updateSelectedTemplate({
+      coverImage: coverDraft,
+      coverPosition,
+      coverZoom,
+    });
+    setCoverDraft(null);
   };
 
   const navigateTo = (page) => {
@@ -182,12 +270,12 @@ export default function App() {
             <ExternalLink className="w-3 h-3" />
           </a>
 
-          <button className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white/70 hover:text-white transition-colors">
+          <button onClick={() => navigateTo('teams')} className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white/70 hover:text-white transition-colors">
             <Users className="w-3.5 h-3.5" />
             <span>Teams</span>
           </button>
 
-          <div className="w-7 h-7 rounded-full bg-[#224b55] text-[#101719] flex items-center justify-center font-bold text-xs">
+          <div className="w-7 h-7 rounded-full bg-[#224b55] text-white flex items-center justify-center font-bold text-xs ring-1 ring-white/15">
             TG
           </div>
         </div>
@@ -203,7 +291,7 @@ export default function App() {
                 {[
                   { id: 'home', label: 'Home', icon: Home },
                   { id: 'templates', label: 'Templates', icon: Layers },
-                  { id: 'vault', label: 'Style Vault', icon: ShieldCheck },
+                  { id: 'logs', label: 'Logs', icon: ScrollText },
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = activeNav === item.id;
@@ -240,7 +328,7 @@ export default function App() {
                   <select
                     value={selectedTemplate.id}
                     onChange={(e) => setSelectedTemplateId(e.target.value)}
-                    className="w-full appearance-none bg-[#2A2A2A] border border-white/10 rounded-lg pl-3 pr-8 py-2 text-xs font-semibold text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                    className="w-full appearance-none bg-[#2A2A2A] border border-white/10 rounded-lg pl-3 pr-8 py-2 text-xs font-semibold text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
                   >
                     {templates.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -255,6 +343,8 @@ export default function App() {
                 <div className="space-y-1">
                   {[
                     { id: 'general', label: 'General Information', icon: Settings },
+                    { id: 'ideas', label: 'Idea Board', icon: Sparkles },
+                    { id: 'video', label: 'Create Video', icon: Film },
                     { id: 'trends', label: 'Trend Radar', icon: Radar },
                     { id: 'modes', label: 'Operational Mode', icon: Bot },
                     { id: 'preview', label: 'Media Preview', icon: Film },
@@ -294,19 +384,19 @@ export default function App() {
               <p className="max-w-2xl text-sm text-white/60">Create and organize brand guided campaigns. Your saved templates are stored in this browser.</p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <button onClick={() => navigateTo('templates')} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#224b55]/50 transition-colors">
-                <Layers className="mb-4 h-5 w-5 text-[#224b55]" />
+              <button onClick={() => navigateTo('templates')} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#10B981]/50 transition-colors">
+                <Layers className="mb-4 h-5 w-5 text-[#10B981]" />
                 <span className="block text-2xl font-bold">{templates.length}</span>
                 <span className="text-xs text-white/60">Saved templates</span>
                 <span className="mt-4 block text-xs font-semibold text-[#ffd34d]">Browse templates →</span>
               </button>
-              <button onClick={handleOpenCreate} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#224b55]/50 transition-colors">
-                <Plus className="mb-4 h-5 w-5 text-[#224b55]" />
+              <button onClick={handleOpenCreate} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#10B981]/50 transition-colors">
+                <Plus className="mb-4 h-5 w-5 text-[#10B981]" />
                 <span className="block text-lg font-bold">Start a campaign</span>
                 <span className="text-xs text-white/60">Create a template for a new campaign.</span>
               </button>
-              <button onClick={() => navigateTo('templates')} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#224b55]/50 transition-colors">
-                <ShieldCheck className="mb-4 h-5 w-5 text-[#224b55]" />
+              <button onClick={() => navigateTo('templates')} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#10B981]/50 transition-colors">
+                <ShieldCheck className="mb-4 h-5 w-5 text-[#10B981]" />
                 <span className="block text-lg font-bold">Template style vaults</span>
                 <span className="text-xs text-white/60">Each template keeps its own creative direction.</span>
               </button>
@@ -315,15 +405,38 @@ export default function App() {
               <h2 className="text-sm font-semibold">Recently saved</h2>
               {templates.length ? (
                 <div className="divide-y divide-white/10 rounded-xl border border-white/10">
-                  {[...templates].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((template) => (
+                {[...templates].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((template) => (
                     <button key={template.id} onClick={() => { setActiveNav('templates'); setSelectedTemplateId(template.id); setWorkspaceTab('general'); }} className="flex w-full items-center justify-between gap-4 p-4 text-left hover:bg-white/[0.04]">
                       <span className="min-w-0"><span className="block truncate text-sm font-medium">{template.title}</span><span className="text-xs text-white/50">{template.code} · {template.tone}</span></span>
-                      <span className="text-xs text-[#224b55]">Open →</span>
+                      <span className="text-xs text-[#10B981]">Open →</span>
                     </button>
                   ))}
                 </div>
               ) : <p className="rounded-xl border border-dashed border-white/15 p-6 text-sm text-white/50">No templates yet. Create your first campaign template to get started.</p>}
             </section>
+          </main>
+          ) : activeNav === 'teams' ? (
+          <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-7">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">Workspace access</p><h1 className="mt-1 text-2xl font-bold">Teams</h1><p className="mt-2 text-sm text-white/60">Add collaborators and choose which templates they can access.</p></div>
+              <span className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-white/60">{team.length} {team.length === 1 ? 'member' : 'members'}</span>
+            </div>
+            <form onSubmit={addTeamMember} className="grid gap-4 rounded-xl border border-white/10 bg-white/[0.03] p-5 md:grid-cols-[1fr_180px_1fr_auto] md:items-end">
+              <label className="text-xs text-white/70">Email address<input type="email" required value={teamEmail} onChange={(event) => setTeamEmail(event.target.value)} placeholder="name@company.com" className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none" /></label>
+              <label className="text-xs text-white/70">Access level<select value={teamRole} onChange={(event) => setTeamRole(event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none">{ACCESS_LEVELS.map((role) => <option key={role}>{role}</option>)}</select></label>
+              <fieldset className="text-xs text-white/70"><legend>Template access</legend><div className="mt-2 flex max-h-24 flex-wrap gap-2 overflow-auto">{templates.map((template) => <label key={template.id} className="flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1.5"><input type="checkbox" checked={teamRole === 'Manager' || teamTemplateAccess.includes(template.id)} disabled={teamRole === 'Manager'} onChange={(event) => setTeamTemplateAccess((ids) => event.target.checked ? [...ids, template.id] : ids.filter((id) => id !== template.id))} className="accent-[#10B981]" />{template.title}</label>)}</div></fieldset>
+              <button type="submit" className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 text-xs font-bold text-[#101719] hover:bg-[#2d626e]"><UserPlus className="h-4 w-4" />Add person</button>
+            </form>
+            <section className="overflow-hidden rounded-xl border border-white/10">
+              <div className="grid grid-cols-[1fr_130px_1fr_40px] gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-white/45"><span>Person</span><span>Access level</span><span>Template access</span><span /></div>
+              {team.length ? team.map((member) => <div key={member.id} className="grid grid-cols-[1fr_130px_1fr_40px] items-center gap-3 border-b border-white/5 px-4 py-3 last:border-0"><div className="flex min-w-0 items-center gap-3"><div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#224b55] text-xs font-bold">{member.email.slice(0, 1).toUpperCase()}</div><div className="min-w-0"><p className="truncate text-sm font-medium">{member.email}</p><p className="text-[10px] text-white/40">{member.status}</p></div></div><select value={member.role} onChange={(event) => { const role = event.target.value; updateTeamMember(member.id, { role, templateIds: role === 'Manager' ? templates.map((template) => template.id) : member.templateIds.filter((id) => templates.some((template) => template.id === id)) }); }} className="h-9 rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none">{ACCESS_LEVELS.map((role) => <option key={role}>{role}</option>)}</select><div className="flex flex-wrap gap-1.5">{member.role === 'Manager' ? <span className="rounded-full bg-[#224b55]/40 px-2 py-1 text-[10px]">All templates</span> : templates.map((template) => <label key={template.id} className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-1 text-[10px] text-white/65"><input type="checkbox" checked={member.templateIds.includes(template.id)} onChange={(event) => updateTeamMember(member.id, { templateIds: event.target.checked ? [...member.templateIds, template.id] : member.templateIds.filter((id) => id !== template.id) })} className="accent-[#10B981]" />{template.code}</label>)}</div><button aria-label={`Remove ${member.email}`} onClick={() => setTeam((members) => members.filter((item) => item.id !== member.id))} className="rounded-md p-2 text-white/40 hover:bg-rose-500/10 hover:text-rose-300"><Trash2 className="h-4 w-4" /></button></div>) : <div className="p-10 text-center"><Users className="mx-auto mb-3 h-6 w-6 text-white/30" /><p className="text-sm font-medium">No collaborators yet</p><p className="mt-1 text-xs text-white/45">Add someone above to start assigning template access.</p></div>}
+            </section>
+            <p className="text-xs text-white/40">Team information is currently saved in this browser for the prototype. Invitations and account authentication will be connected with the backend.</p>
+          </main>
+          ) : activeNav === 'logs' ? (
+          <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-7">
+            <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">Activity history</p><h1 className="mt-1 text-2xl font-bold">Publishing logs</h1><p className="mt-2 max-w-2xl text-sm text-white/60">A searchable record of content created, approved, scheduled, and published through this workspace.</p></div>
+            <section className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center"><ScrollText className="mb-4 h-8 w-8 text-[#224b55]" /><span className="rounded-full border border-[#ffd34d]/30 bg-[#ffd34d]/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#ffd34d]">Coming in the automation pipeline</span><h2 className="mt-4 text-lg font-semibold">Publishing activity will appear here</h2><p className="mt-2 max-w-lg text-xs leading-relaxed text-white/50">This log viewer will capture campaign, template, channel, publish time, status, and any platform response once generation and publishing are connected.</p></section>
           </main>
           ) : (
           <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-6">
@@ -333,13 +446,13 @@ export default function App() {
                   Templates
                 </h1>
                 <p className="text-xs text-white/65">
-                  Build and dispatch brand-safe <span className="text-[#224b55]">media templates</span> for your Technergy growth engine.
+                  Build and dispatch brand-safe <span className="text-[#10B981]">media templates</span> for your Technergy growth engine.
                 </p>
               </div>
 
               <button
                 onClick={handleOpenCreate}
-                className="px-4 py-2 rounded-lg bg-[#224b55] hover:bg-[#2d626e] text-[#101719] text-xs font-bold transition-colors shadow-sm"
+                className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#2d626e] text-[#101719] text-xs font-bold transition-colors shadow-sm"
               >
                 New Template
               </button>
@@ -353,7 +466,7 @@ export default function App() {
                   <select
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
-                    className="appearance-none bg-[#2A2A2A] border border-white/10 rounded-md pl-3 pr-8 py-1.5 text-xs text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                    className="appearance-none bg-[#2A2A2A] border border-white/10 rounded-md pl-3 pr-8 py-1.5 text-xs text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
                   >
                     <option value="date">Date Created</option>
                     <option value="name">Name</option>
@@ -401,15 +514,17 @@ export default function App() {
                       setWorkspaceTab('general');
                     }}
                     className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-between shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${
-                      viewSize === 'small' ? 'w-36 h-40' : 'w-48 h-52'
+                      viewSize === 'small' ? 'w-36 h-44' : 'w-48 h-52'
                     }`}
                   >
                     <div
-                      className={`w-full rounded-lg bg-[#101719]/5 flex items-center justify-center font-bold text-[#101719] ${
-                        viewSize === 'small' ? 'h-24 text-sm' : 'h-32 text-base'
+                      className={`relative w-full rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${
+                        'aspect-square text-sm'
                       }`}
                     >
-                      {tpl.code}
+                      {tpl.coverImage && <img src={tpl.coverImage} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: `${tpl.coverPosition?.x ?? 50}% ${tpl.coverPosition?.y ?? 50}%`, transform: `scale(${tpl.coverZoom || 1})` }} />}
+                      {!tpl.coverImage && tpl.code}
+                      {tpl.coverImage && <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 pb-2 pt-6 text-left text-[10px] font-semibold text-white">{tpl.code}</span>}
                     </div>
                     <span className="text-xs font-semibold text-[#101719] truncate w-full text-center pt-2">
                       {tpl.title}
@@ -425,7 +540,7 @@ export default function App() {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') handleOpenCreate();
                   }}
-                  className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#224b55] cursor-pointer select-none ${
+                  className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#10B981] cursor-pointer select-none ${
                     viewSize === 'small' ? 'w-36 h-40' : 'w-48 h-52'
                   }`}
                 >
@@ -447,13 +562,20 @@ export default function App() {
                     <span className="text-xs font-semibold text-white/80 block">
                       Template Icon
                     </span>
-                    <div className="w-32 h-32 rounded-xl bg-[#FCFDFB] text-[#101719] border-2 border-dashed border-white/20 flex items-center justify-center text-2xl font-bold shadow-lg">
-                      {selectedTemplate.code}
+                    <div className="group relative h-40 w-40 overflow-hidden rounded-xl border border-white/15 bg-[#FCFDFB] text-[#101719] shadow-lg">
+                      {selectedTemplate.coverImage && <img src={selectedTemplate.coverImage} alt="Template icon preview" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: `${selectedTemplate.coverPosition?.x ?? 50}% ${selectedTemplate.coverPosition?.y ?? 50}%`, transform: `scale(${selectedTemplate.coverZoom || 1})` }} />}
+                      {!selectedTemplate.coverImage && <div className="flex h-full items-center justify-center border-2 border-dashed border-black/15 text-2xl font-bold">{selectedTemplate.code}</div>}
+                      {selectedTemplate.coverImage && <span className="absolute bottom-2 left-2 rounded bg-black/65 px-2 py-1 text-xs font-bold text-white">{selectedTemplate.code}</span>}
+                      <div className="absolute right-2 top-2 flex gap-1.5">
+                        <label title={selectedTemplate.coverImage ? 'Change cover' : 'Add cover'} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white shadow transition hover:bg-black/85"><Pencil className="h-4 w-4" /><input type="file" accept="image/png,image/gif,image/jpeg,image/webp" className="sr-only" onChange={(event) => { openCoverCrop(event.target.files?.[0]); event.target.value = ''; }} /></label>
+                        {selectedTemplate.coverImage && <button title="Delete cover" aria-label="Delete cover image" onClick={() => updateSelectedTemplate({ coverImage: null })} className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white shadow transition hover:bg-rose-600"><Trash2 className="h-4 w-4" /></button>}
+                      </div>
                     </div>
+                    {coverError && <p role="alert" className="max-w-56 text-[11px] text-rose-300">{coverError}</p>}
                     <p className="text-[10px] text-white/45 leading-relaxed">
-                      Aspect Ratio: 1:1
-                      <br />
-                      Brand-Safe Watermark Ready
+                      Cover requirements<br />
+                      1024 × 1024 · 1:1<br />
+                      PNG, GIF, JPG, WEBP · Max 10 MB
                     </p>
                   </div>
 
@@ -467,7 +589,7 @@ export default function App() {
                         type="text"
                         value={selectedTemplate.title}
                         onChange={(e) => updateSelectedTemplate({ title: e.target.value })}
-                        className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                        className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
                       />
                     </div>
 
@@ -486,7 +608,7 @@ export default function App() {
                           updateSelectedTemplate({ description: e.target.value })
                         }
                         placeholder="Describe the campaign goal, audience, and visual style..."
-                        className="w-full p-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                        className="w-full p-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
                       />
                     </div>
 
@@ -499,7 +621,7 @@ export default function App() {
                         value={selectedTemplate.tags}
                         onChange={(e) => updateSelectedTemplate({ tags: e.target.value })}
                         placeholder="martech, saas, ai-agents"
-                        className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                        className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
                       />
                     </div>
 
@@ -511,7 +633,7 @@ export default function App() {
                         <select
                           value={selectedTemplate.tone}
                           onChange={(e) => updateSelectedTemplate({ tone: e.target.value })}
-                          className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                          className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
                         >
                           {TONES.map((t) => (
                             <option key={t} value={t}>
@@ -533,7 +655,7 @@ export default function App() {
                           onChange={(e) =>
                             updateSelectedTemplate({ creditCap: Number(e.target.value) })
                           }
-                          className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] font-mono focus:outline-none focus:border-[#224b55]"
+                          className="w-full h-10 px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-sm text-[#FCFDFB] font-mono focus:outline-none focus:border-[#10B981]"
                         />
                       </div>
                     </div>
@@ -545,7 +667,7 @@ export default function App() {
                       <p className="text-xs font-mono text-white/70">{selectedTemplate.id}</p>
                       <button
                         onClick={() => handleCopyId(selectedTemplate.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#224b55] hover:bg-[#2d626e] text-[#101719] text-xs font-bold transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#10B981] hover:bg-[#2d626e] text-[#101719] text-xs font-bold transition-colors"
                       >
                         {copiedId ? (
                           <>
@@ -565,6 +687,10 @@ export default function App() {
               </div>
             )}
 
+            {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onGoToVideo={() => setWorkspaceTab('video')} />}
+
+            {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} />}
+
             {workspaceTab === 'vault' && (
               <section className="space-y-6">
                 <div>
@@ -576,25 +702,25 @@ export default function App() {
                   <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-5">
                     <h3 className="text-sm font-semibold">Voice and writing</h3>
                     <label className="block text-xs text-white/70">Voice description
-                      <textarea rows={3} value={selectedTemplate.styleVault?.voice || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, voice: e.target.value } })} placeholder="E.g. clear, curious, confident; explain technical ideas in plain language." className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#224b55] focus:outline-none" />
+                      <textarea rows={3} value={selectedTemplate.styleVault?.voice || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, voice: e.target.value } })} placeholder="E.g. clear, curious, confident; explain technical ideas in plain language." className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
                     <label className="block text-xs text-white/70">Words or phrases to use <span className="text-white/40">(one per line)</span>
-                      <textarea rows={3} value={selectedTemplate.styleVault?.preferredPhrases || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, preferredPhrases: e.target.value } })} placeholder={'e.g. built for growth\nfrom idea to launch'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#224b55] focus:outline-none" />
+                      <textarea rows={3} value={selectedTemplate.styleVault?.preferredPhrases || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, preferredPhrases: e.target.value } })} placeholder={'e.g. built for growth\nfrom idea to launch'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
                     <label className="block text-xs text-white/70">Words or styles to avoid <span className="text-white/40">(one per line)</span>
-                      <textarea rows={3} value={selectedTemplate.styleVault?.avoidList || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, avoidList: e.target.value } })} placeholder={'e.g. guaranteed results\nexcessive hype'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#224b55] focus:outline-none" />
+                      <textarea rows={3} value={selectedTemplate.styleVault?.avoidList || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, avoidList: e.target.value } })} placeholder={'e.g. guaranteed results\nexcessive hype'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
                   </div>
                   <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-5">
                     <h3 className="text-sm font-semibold">Visual direction</h3>
                     <label className="block text-xs text-white/70">Visual style notes
-                      <textarea rows={4} value={selectedTemplate.styleVault?.visualStyle || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, visualStyle: e.target.value } })} placeholder="Describe the composition, pacing, lighting, typography, and overall feel." className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#224b55] focus:outline-none" />
+                      <textarea rows={4} value={selectedTemplate.styleVault?.visualStyle || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, visualStyle: e.target.value } })} placeholder="Describe the composition, pacing, lighting, typography, and overall feel." className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
                     <label className="block text-xs text-white/70">Reference links <span className="text-white/40">(one URL per line)</span>
-                      <textarea rows={3} value={selectedTemplate.styleVault?.referenceLinks || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, referenceLinks: e.target.value } })} placeholder={'https://example.com/post-you-like'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#224b55] focus:outline-none" />
+                      <textarea rows={3} value={selectedTemplate.styleVault?.referenceLinks || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, referenceLinks: e.target.value } })} placeholder={'https://example.com/post-you-like'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
                     <label className="block text-xs text-white/70">Color cues <span className="text-white/40">(names or hex codes)</span>
-                      <input type="text" value={selectedTemplate.styleVault?.colorCues || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, colorCues: e.target.value } })} placeholder="#224b55, charcoal, warm white" className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white placeholder:text-white/30 focus:border-[#224b55] focus:outline-none" />
+                      <input type="text" value={selectedTemplate.styleVault?.colorCues || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, colorCues: e.target.value } })} placeholder="#224b55, charcoal, warm white" className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
                   </div>
                 </div>
@@ -602,9 +728,9 @@ export default function App() {
               </section>
             )}
 
-            {workspaceTab !== 'general' && workspaceTab !== 'vault' && (
+            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && (
               <div className="rounded-xl bg-[#FCFDFB] text-[#101719] p-8 shadow-lg space-y-2">
-                <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#224b55] font-bold">
+                <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#10B981] font-bold">
                   <Sparkles className="w-4 h-4" />
                   <span>Module Ready</span>
                 </div>
@@ -617,6 +743,22 @@ export default function App() {
           </main>
         )}
       </div>
+
+      {coverDraft && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="cover-crop-title">
+          <section className="w-full max-w-2xl space-y-5 rounded-2xl border border-white/10 bg-[#202020] p-5 shadow-2xl sm:p-7">
+            <div className="flex items-start justify-between gap-3"><div><h2 id="cover-crop-title" className="text-lg font-bold">Crop template icon</h2><p className="mt-1 text-xs text-white/55">Square 1:1 crop · output 1024 × 1024. Drag the image to frame it.</p></div><button aria-label="Cancel cover crop" onClick={() => setCoverDraft(null)} className="rounded-lg p-2 text-white/60 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button></div>
+            <div className="flex justify-center rounded-xl border border-white/10 bg-black/30 p-4">
+              <div className="relative aspect-square w-full max-w-md touch-none overflow-hidden rounded-lg border-2 border-white bg-black" onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.dataset.dragX = String(event.clientX); event.currentTarget.dataset.dragY = String(event.clientY); }} onPointerMove={(event) => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) return; const rect = event.currentTarget.getBoundingClientRect(); const dx = event.clientX - Number(event.currentTarget.dataset.dragX || event.clientX); const dy = event.clientY - Number(event.currentTarget.dataset.dragY || event.clientY); event.currentTarget.dataset.dragX = String(event.clientX); event.currentTarget.dataset.dragY = String(event.clientY); setCoverPosition((position) => ({ x: Math.max(0, Math.min(100, position.x - (dx / rect.width) * 100 / coverZoom)), y: Math.max(0, Math.min(100, position.y - (dy / rect.height) * 100 / coverZoom)) })); }} onPointerUp={(event) => event.currentTarget.releasePointerCapture(event.pointerId)}>
+                <img src={coverDraft} alt="Square template icon crop preview" draggable="false" className="pointer-events-none h-full w-full select-none object-cover" style={{ objectPosition: `${coverPosition.x}% ${coverPosition.y}%`, transform: `scale(${coverZoom})` }} />
+                <div className="pointer-events-none absolute inset-0 border border-white/50" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-4"><label className="flex min-w-52 flex-1 items-center gap-3 text-xs text-white/65"><ZoomOut className="h-4 w-4" /><input aria-label="Cover zoom" type="range" min="1" max="3" step="0.05" value={coverZoom} onChange={(event) => setCoverZoom(Number(event.target.value))} className="flex-1 accent-[#10B981]" /><ZoomIn className="h-4 w-4" /></label><span className="text-xs text-white/45">{Math.round(coverZoom * 100)}%</span></div>
+            <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button onClick={() => setCoverDraft(null)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/10">Cancel</button><button onClick={saveCoverCrop} className="rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400">Save cover</button></div>
+          </section>
+        </div>
+      )}
 
       {/* Create Template Modal (Image 1 style) */}
       {isCreateOpen && (
@@ -649,7 +791,7 @@ export default function App() {
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="e.g. Weekly Tech News Digest"
-                className="w-full h-10 px-3 rounded-lg bg-[#1F1F1F] border border-white/15 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#224b55]"
+                className="w-full h-10 px-3 rounded-lg bg-[#1F1F1F] border border-white/15 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
               />
             </div>
 
@@ -658,12 +800,12 @@ export default function App() {
                 type="checkbox"
                 checked={agreedTerms}
                 onChange={(e) => setAgreedTerms(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded border-white/20 bg-[#1F1F1F] accent-[#224b55]"
+                className="mt-0.5 w-4 h-4 rounded border-white/20 bg-[#1F1F1F] accent-[#10B981]"
               />
               <span>
                 By clicking Create, you agree to the Technergy{' '}
-                <span className="text-[#224b55]">Brand-Safe Media Terms</span> and{' '}
-                <span className="text-[#224b55]">Harness Policy</span>.
+                <span className="text-[#10B981]">Brand-Safe Media Terms</span> and{' '}
+                <span className="text-[#10B981]">Harness Policy</span>.
               </span>
             </label>
 
@@ -678,7 +820,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={!newName.trim() || !agreedTerms}
-                className="h-10 rounded-lg bg-[#224b55] hover:bg-[#2d626e] disabled:opacity-40 disabled:pointer-events-none text-xs font-bold text-[#101719] transition-colors"
+                className="h-10 rounded-lg bg-[#10B981] hover:bg-[#2d626e] disabled:opacity-40 disabled:pointer-events-none text-xs font-bold text-[#101719] transition-colors"
               >
                 Create
               </button>

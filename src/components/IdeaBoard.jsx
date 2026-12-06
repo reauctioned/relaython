@@ -1,0 +1,69 @@
+import React, { useState } from 'react';
+import { ArrowRight, Bot, LoaderCircle, MessageSquareText, Send, Sparkles, UserRound } from 'lucide-react';
+
+export default function IdeaBoard({ template, onUpdate, onGoToVideo }) {
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [maxOutputTokens, setMaxOutputTokens] = useState(900);
+  const messages = template.ideaBoard?.messages || [];
+  const script = template.ideaBoard?.script || '';
+
+  const generate = async (event) => {
+    event.preventDefault();
+    const brief = prompt.trim();
+    if (!brief || busy) return;
+    setPrompt('');
+    setError('');
+    setBusy(true);
+    const history = messages.slice(-8);
+    onUpdate({ ideaBoard: { ...template.ideaBoard, messages: [...messages, { role: 'user', content: brief }] } });
+    try {
+      const response = await fetch('/api/idea-board', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: brief, template, history, maxOutputTokens }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Script generation failed.');
+      onUpdate({ ideaBoard: {
+        ...template.ideaBoard,
+        script: result.text,
+        usage: result.usage,
+        model: result.model,
+        messages: [...messages, { role: 'user', content: brief }, { role: 'assistant', content: result.text }],
+      } });
+    } catch (generationError) {
+      setError(generationError.message);
+      onUpdate({ ideaBoard: { ...template.ideaBoard, messages: [...messages, { role: 'user', content: brief }] } });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearConversation = () => onUpdate({ ideaBoard: { messages: [], script: '', usage: null, model: null } });
+
+  return (
+    <section className="mx-auto max-w-5xl space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">{template.code} · {template.title}</p><h1 className="mt-1 text-2xl font-bold">Idea Board</h1><p className="mt-2 max-w-2xl text-sm text-white/60">Talk through a video idea, shape the script, and keep control of every draft before it reaches video generation.</p></div>
+        <div className="rounded-xl border border-white/10 bg-[#262626] px-3 py-2 text-right"><span className="block text-[10px] uppercase tracking-wide text-white/40">Script model</span><span className="text-xs font-semibold text-white/80">Gemini 3.5 Flash</span><span className="block text-[10px] text-emerald-300">Free API tier*</span></div>
+      </header>
+      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#262626] shadow-lg">
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4"><div className="flex items-center gap-2 text-sm font-semibold"><MessageSquareText className="h-4 w-4 text-[#10B981]" />Campaign conversation</div><button type="button" onClick={clearConversation} disabled={!messages.length} className="rounded-lg px-2 py-1 text-xs text-white/45 transition hover:bg-white/5 hover:text-white disabled:opacity-30">Clear conversation</button></div>
+        <div className="max-h-[430px] min-h-64 space-y-5 overflow-y-auto p-5 sm:p-6">
+          {!messages.length && <div className="flex min-h-52 flex-col items-center justify-center text-center"><div className="mb-4 rounded-xl border border-[#10B981]/20 bg-[#10B981]/10 p-3"><Sparkles className="h-5 w-5 text-[#10B981]" /></div><h2 className="text-sm font-semibold">What should this video be about?</h2><p className="mt-2 max-w-md text-xs leading-relaxed text-white/45">Describe the audience, the main idea, and the feeling you want. Ask for a script, revise it together, then send it to Create Video.</p><div className="mt-4 flex flex-wrap justify-center gap-2">{['Explain a product simply', 'Tell a customer story', 'Make a 20-second launch teaser'].map((idea) => <button key={idea} onClick={() => setPrompt(idea)} className="rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-2 text-[11px] text-white/60 transition hover:border-[#10B981]/50 hover:text-white">{idea}</button>)}</div></div>}
+          {messages.map((message, index) => <article key={`${index}-${message.role}`} className={`flex gap-3 ${message.role === 'user' ? 'flex-row-reverse' : ''}`}><div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${message.role === 'assistant' ? 'bg-[#224b55]' : 'bg-white/10'}`}>{message.role === 'assistant' ? <Bot className="h-4 w-4" /> : <UserRound className="h-4 w-4" />}</div><div className={`max-w-[85%] rounded-2xl px-4 py-3 ${message.role === 'assistant' ? 'bg-white/[0.05]' : 'bg-[#224b55]/50'}`}><p className="whitespace-pre-wrap text-sm leading-relaxed text-white/85">{message.content}</p></div></article>)}
+          {busy && <div className="flex items-center gap-3 text-xs text-white/50"><LoaderCircle className="h-4 w-4 animate-spin text-[#10B981]" />Writing a script for this template…</div>}
+        </div>
+        {error && <div role="alert" className="mx-5 mb-3 rounded-lg border border-rose-400/20 bg-rose-400/5 px-3 py-2 text-xs text-rose-200">{error}</div>}
+        <form onSubmit={generate} className="border-t border-white/10 bg-[#262626] p-4 sm:p-5">
+          <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} maxLength={2000} placeholder="E.g. Write a 20-second Reel explaining how our analytics dashboard helps small teams spot wasted ad spend. Keep it practical, no hype." className="w-full resize-y rounded-xl border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-[11px] text-white/50">Draft length<input type="range" min="300" max="1400" step="100" value={maxOutputTokens} onChange={(event) => setMaxOutputTokens(Number(event.target.value))} className="w-24 accent-[#10B981]" /><span className="font-mono">{maxOutputTokens} tokens max</span></label><button disabled={!prompt.trim() || busy} className="inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40">{busy ? 'Generating…' : 'Generate / reply'}<Send className="h-3.5 w-3.5" /></button></div>
+        </form>
+      </div>
+      {script && <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#10B981]/20 bg-[#10B981]/5 p-4"><div><p className="text-xs font-semibold text-emerald-200">Latest script is ready</p><p className="mt-1 text-[11px] text-white/50">Review the draft above. You can keep refining it before moving into video setup.</p></div><button onClick={onGoToVideo} className="inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-4 py-2.5 text-xs font-bold text-[#101719] hover:bg-emerald-400">Continue to Create Video<ArrowRight className="h-4 w-4" /></button></section>}
+      <p className="text-[10px] leading-relaxed text-white/35">*Gemini API currently lists free input and output tokens for select models; rate limits and availability may vary by account. Prompts sent to the free tier may be used by Google to improve products. Do not include confidential client data.</p>
+    </section>
+  );
+}
