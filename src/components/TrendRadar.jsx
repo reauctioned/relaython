@@ -34,7 +34,7 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
       {/* Numbered Section Anchor */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#224b55]/15 text-[#224b55] border border-[#224b55]/30">
             02
           </span>
           <div>
@@ -47,8 +47,8 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] font-mono text-[#10B981] bg-[#10B981]/10 border border-[#10B981]/25 px-3 py-1.5 rounded-full">
-          <span className="w-2 h-2 rounded-full bg-[#10B981] animate-ping" />
+        <div className="flex items-center gap-2 text-[11px] font-mono text-[#224b55] bg-[#224b55]/10 border border-[#224b55]/25 px-3 py-1.5 rounded-full">
+          <span className="w-2 h-2 rounded-full bg-[#224b55] animate-ping" />
           <span>STREAMING LIVE SIGNALS</span>
         </div>
       </div>
@@ -58,7 +58,7 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
         <div className="lg:col-span-7 glass-panel rounded-2xl p-6 space-y-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-              <Radar className="w-4 h-4 text-[#10B981]" />
+              <Radar className="w-4 h-4 text-[#224b55]" />
               <span>High-Velocity Viral Topics</span>
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -78,13 +78,13 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
                   }}
                   className={`group px-4 py-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
                     isSelected
-                      ? 'bg-[#10B981]/15 border-[#10B981] text-white shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                      ? 'bg-[#224b55]/15 border-[#224b55] text-white shadow-[0_0_20px_rgba(34,75,85,0.2)]'
                       : 'bg-[#0B0F17]/80 border-[#1E293B] text-slate-300 hover:border-slate-600'
                   }`}
                 >
                   <Flame
                     className={`w-3.5 h-3.5 ${
-                      isSelected ? 'text-[#10B981]' : 'text-amber-400'
+                      isSelected ? 'text-[#224b55]' : 'text-amber-400'
                     }`}
                   />
                   <span className="text-xs font-bold">[{item.tag}]</span>
@@ -100,7 +100,7 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
           <div className="p-4 rounded-xl bg-[#0B0F17] border border-[#1E293B] flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-mono uppercase text-[#10B981]">
+                <span className="text-[10px] font-mono uppercase text-[#224b55]">
                   {selectedTrend.category}
                 </span>
                 <span className="text-slate-600">•</span>
@@ -116,7 +116,7 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
             <button
               onClick={handleAutoBlend}
               disabled={isBlending}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0B0F17] text-xs font-bold transition-all disabled:opacity-60"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#224b55] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold transition-all disabled:opacity-60"
             >
               <Sparkles className={`w-3.5 h-3.5 ${isBlending ? 'animate-spin' : ''}`} />
               <span>{isBlending ? 'Synthesizing Blend...' : 'Auto-Blend Campaign'}</span>
@@ -129,7 +129,7 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-200 flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[#10B981]" />
+                <TrendingUp className="w-4 h-4 text-[#224b55]" />
                 Trend × Technergy Synthesis
               </span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#0B0F17] border border-[#1E293B] text-slate-400">
@@ -138,9 +138,9 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
             </div>
 
             {blendedCampaign ? (
-              <div className="space-y-3 p-4 rounded-xl bg-[#0B0F17] border border-[#10B981]/40">
+              <div className="space-y-3 p-4 rounded-xl bg-[#0B0F17] border border-[#224b55]/40">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono text-[#10B981] uppercase">
+                  <span className="text-[10px] font-mono text-[#224b55] uppercase">
                     Blended Blueprint Ready
                   </span>
                   <span className="text-[10px] font-mono text-emerald-300">
@@ -168,7 +168,7 @@ export default function TrendRadar({ activeTone, onApplyBlendToHarness }) {
           {blendedCampaign && (
             <button
               onClick={() => onApplyBlendToHarness(blendedCampaign)}
-              className="w-full py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#10B981] text-[#10B981] hover:text-[#0B0F17] border border-[#10B981]/40 text-xs font-bold flex items-center justify-center gap-2 transition-all"
+              className="w-full py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#224b55] text-[#224b55] hover:text-[#0B0F17] border border-[#224b55]/40 text-xs font-bold flex items-center justify-center gap-2 transition-all"
             >
               <Send className="w-3.5 h-3.5" />
               <span>Push Blueprint to Media Harness</span>

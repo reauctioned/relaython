@@ -18,7 +18,7 @@ export default function ToastContainer({ toasts, onDismiss }) {
             ? 'border-amber-500/40 text-amber-300'
             : toast.type === 'info'
             ? 'border-sky-500/40 text-sky-300'
-            : 'border-[#10B981]/50 text-[#10B981]';
+            : 'border-[#224b55]/50 text-[#224b55]';
 
         return (
           <div

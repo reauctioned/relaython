@@ -105,7 +105,7 @@ export default function OperationalModeSwitcher({
       {/* Numbered Section Anchor */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#224b55]/15 text-[#224b55] border border-[#224b55]/30">
             03
           </span>
           <div>
@@ -133,7 +133,7 @@ export default function OperationalModeSwitcher({
                 onClick={() => onModeChange(tab.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                   active
-                    ? 'bg-[#10B981] text-[#0B0F17] shadow-[0_0_15px_rgba(16,185,129,0.3)]'
+                    ? 'bg-[#224b55] text-[#0B0F17] shadow-[0_0_15px_rgba(34,75,85,0.3)]'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -161,9 +161,9 @@ export default function OperationalModeSwitcher({
                     onClick={() => setCoStep(idx)}
                     className={`p-2.5 rounded-xl border text-left transition-all ${
                       current
-                        ? 'bg-[#10B981]/15 border-[#10B981] text-white'
+                        ? 'bg-[#224b55]/15 border-[#224b55] text-white'
                         : done
-                        ? 'bg-[#0B0F17] border-[#10B981]/40 text-emerald-300'
+                        ? 'bg-[#0B0F17] border-[#224b55]/40 text-emerald-300'
                         : 'bg-[#0B0F17]/60 border-[#1E293B] text-slate-500'
                     }`}
                   >
@@ -185,7 +185,7 @@ export default function OperationalModeSwitcher({
                     rows={3}
                     value={promptText}
                     onChange={(e) => onPromptChange(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-[#0F172A] border border-[#1E293B] text-xs text-white focus:border-[#10B981] focus:outline-none"
+                    className="w-full p-3 rounded-xl bg-[#0F172A] border border-[#1E293B] text-xs text-white focus:border-[#224b55] focus:outline-none"
                   />
                 </div>
               )}
@@ -193,7 +193,7 @@ export default function OperationalModeSwitcher({
               {coStep === 1 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#10B981]">
+                    <span className="text-xs font-semibold text-[#224b55]">
                       Raw AI Generation Complete
                     </span>
                     <span className="text-[10px] font-mono text-slate-400">
@@ -215,7 +215,7 @@ export default function OperationalModeSwitcher({
                     rows={3}
                     value={captionText}
                     onChange={(e) => onCaptionChange(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-[#0F172A] border border-[#1E293B] text-xs text-white focus:border-[#10B981] focus:outline-none"
+                    className="w-full p-3 rounded-xl bg-[#0F172A] border border-[#1E293B] text-xs text-white focus:border-[#224b55] focus:outline-none"
                   />
                 </div>
               )}
@@ -232,7 +232,7 @@ export default function OperationalModeSwitcher({
                     onClick={onToggleWatermark}
                     className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
                       watermarkEnabled
-                        ? 'bg-[#10B981]/15 border-[#10B981] text-[#10B981]'
+                        ? 'bg-[#224b55]/15 border-[#224b55] text-[#224b55]'
                         : 'bg-slate-800 border-slate-700 text-slate-400'
                     }`}
                   >
@@ -246,10 +246,10 @@ export default function OperationalModeSwitcher({
                   <div>
                     <h4 className="text-xs font-bold text-white">Ready for Multi-Channel Dispatch</h4>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Brand Vault verified (#10B981 / #0F172A). Click Publish to push live.
+                      Brand Vault verified (#224b55 / #0F172A). Click Publish to push live.
                     </p>
                   </div>
-                  <span className="px-3 py-1 rounded-full bg-[#10B981]/15 text-[#10B981] font-mono text-[11px] border border-[#10B981]/30">
+                  <span className="px-3 py-1 rounded-full bg-[#224b55]/15 text-[#224b55] font-mono text-[11px] border border-[#224b55]/30">
                     READY
                   </span>
                 </div>
@@ -262,7 +262,7 @@ export default function OperationalModeSwitcher({
                 <button
                   onClick={handleNextCoStep}
                   disabled={isRendering}
-                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0B0F17] text-xs font-bold transition-all disabled:opacity-60"
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#224b55] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold transition-all disabled:opacity-60"
                 >
                   {isRendering ? (
                     <>
@@ -296,7 +296,7 @@ export default function OperationalModeSwitcher({
               {queue.length === 0 && (
                 <button
                   onClick={() => setQueue(HYBRID_QUEUE_ITEMS)}
-                  className="flex items-center gap-1.5 text-xs text-[#10B981] hover:underline"
+                  className="flex items-center gap-1.5 text-xs text-[#224b55] hover:underline"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reload Sample Queue</span>
@@ -308,7 +308,7 @@ export default function OperationalModeSwitcher({
               <div className="p-5 rounded-2xl bg-[#0B0F17] border border-[#1E293B] space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="text-[10px] font-mono uppercase text-[#10B981]">
+                    <span className="text-[10px] font-mono uppercase text-[#224b55]">
                       {currentCard.platform} • {currentCard.tone}
                     </span>
                     <h3 className="text-base font-bold text-white mt-0.5">{currentCard.title}</h3>
@@ -329,7 +329,7 @@ export default function OperationalModeSwitcher({
                       rows={3}
                       value={editCaption}
                       onChange={(e) => setEditCaption(e.target.value)}
-                      className="w-full p-3 rounded-xl bg-[#0F172A] border border-[#10B981] text-xs text-white focus:outline-none"
+                      className="w-full p-3 rounded-xl bg-[#0F172A] border border-[#224b55] text-xs text-white focus:outline-none"
                     />
                     <button
                       onClick={() => {
@@ -340,7 +340,7 @@ export default function OperationalModeSwitcher({
                         );
                         setEditingId(null);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-[#10B981] text-[#0B0F17] text-xs font-bold"
+                      className="px-3 py-1.5 rounded-lg bg-[#224b55] text-[#0B0F17] text-xs font-bold"
                     >
                       Save Copy Edit
                     </button>
@@ -375,7 +375,7 @@ export default function OperationalModeSwitcher({
                   </button>
                   <button
                     onClick={() => handleHybridAction(currentCard.id, 'approve')}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0B0F17] text-xs font-bold transition-all"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#224b55] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold transition-all"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Approve & Dispatch</span>
@@ -405,7 +405,7 @@ export default function OperationalModeSwitcher({
               <button
                 onClick={startAutonomousLoop}
                 disabled={autoRunning}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0B0F17] text-xs font-bold transition-all disabled:opacity-60"
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#224b55] hover:bg-[#2d626e] text-[#0B0F17] text-xs font-bold transition-all disabled:opacity-60"
               >
                 <Bot className={`w-4 h-4 ${autoRunning ? 'animate-bounce' : ''}`} />
                 <span>{autoRunning ? 'Executing Validation Loop...' : 'Run Autonomous Dispatch'}</span>
@@ -423,7 +423,7 @@ export default function OperationalModeSwitcher({
                 {
                   title: 'Brand Safety Check',
                   metric: 'PASS (0 flags)',
-                  detail: 'Hex #10B981 & buzzword filter enforced',
+                  detail: 'Hex #224b55 & buzzword filter enforced',
                   icon: CheckCircle2,
                 },
                 {
@@ -448,16 +448,16 @@ export default function OperationalModeSwitcher({
                     key={gate.title}
                     className={`p-4 rounded-xl border transition-all space-y-2 ${
                       completed
-                        ? 'bg-[#10B981]/10 border-[#10B981]/50'
+                        ? 'bg-[#224b55]/10 border-[#224b55]/50'
                         : active
-                        ? 'bg-[#0B0F17] border-[#10B981] animate-pulse'
+                        ? 'bg-[#0B0F17] border-[#224b55] animate-pulse'
                         : 'bg-[#0B0F17] border-[#1E293B]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <Icon
                         className={`w-4 h-4 ${
-                          completed || active ? 'text-[#10B981]' : 'text-slate-500'
+                          completed || active ? 'text-[#224b55]' : 'text-slate-500'
                         }`}
                       />
                       <span className="font-mono text-[10px] text-slate-400">
@@ -465,7 +465,7 @@ export default function OperationalModeSwitcher({
                       </span>
                     </div>
                     <h4 className="text-xs font-bold text-white">{gate.title}</h4>
-                    <p className="font-mono text-xs text-[#10B981] font-semibold">
+                    <p className="font-mono text-xs text-[#224b55] font-semibold">
                       {gate.metric}
                     </p>
                     <p className="text-[11px] text-slate-400 leading-snug">{gate.detail}</p>

@@ -94,7 +94,7 @@ export const TREND_TAGS = [
     category: 'Multimodal AI',
     blendTitle: 'Local Visual Anomaly Scanning × Brand Vault',
     blendAngle: 'Demonstrate frame-by-frame watermark & hex-palette compliance checks before publishing.',
-    blendHook: 'Every pixel audited against #10B981 & #0F172A before a single frame goes live.',
+    blendHook: 'Every pixel audited against #224b55 & #0F172A before a single frame goes live.',
   },
 ];
 
@@ -134,7 +134,7 @@ export const HYBRID_QUEUE_ITEMS = [
     truthScore: 98,
     brandSafety: 99,
     caption: 'Autonomous content pipelines only work when governed by strict brand-safety guardrails. Inside Technergy Engine’s 3-stage verification loop.',
-    visualCue: 'Dark slate terminal overlay + #10B981 emerald telemetry waveforms',
+    visualCue: 'Dark slate terminal overlay + #224b55 emerald telemetry waveforms',
   },
   {
     id: 'hq-2',
@@ -162,7 +162,7 @@ export const BRAND_VAULT_RULES = {
   palette: [
     { name: 'Obsidian Slate', hex: '#0B0F17', role: 'Primary Canvas' },
     { name: 'Deep Slate', hex: '#0F172A', role: 'Elevated Surface' },
-    { name: 'Technergy Emerald', hex: '#10B981', role: 'Primary Accent & CTA' },
+    { name: 'Technergy Emerald', hex: '#224b55', role: 'Primary Accent & CTA' },
     { name: 'Slate Border', hex: '#1E293B', role: '1px Structural Stroke' },
   ],
   typography: [
