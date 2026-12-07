@@ -19,6 +19,8 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo,
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   const videoJob = template.videoJob;
+  const scheduledAutomation = Boolean(template.automationSchedule?.enabled);
+  const scheduledAt = template.automationSchedule?.nextRunAt ? new Date(template.automationSchedule.nextRunAt).toLocaleString() : '';
 
   useEffect(() => {
     let cancelled = false;
@@ -46,7 +48,10 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo,
 
   useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
 
-  const approve = () => onUpdate({ publishReview: { status: 'approved', approvedAt: new Date().toISOString(), channels: videoJob?.channels || [] } });
+  const approve = () => {
+    const approval = { id: `approval-${Date.now()}`, status: 'approved', approvedAt: new Date().toISOString(), channels: videoJob?.channels || [], model: videoJob?.model, duration: videoJob?.duration, resolution: videoJob?.resolution, estimatedCostUsd: videoJob?.estimatedCostUsd };
+    onUpdate({ publishReview: approval, approvalEvents: [...(template.approvalEvents || []), approval].slice(-100) });
+  };
   const publishToFacebook = async () => {
     setConfirmPublish(false);
     setPublishing(true);
@@ -59,7 +64,7 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo,
       const response = await fetch(`/api/meta/publish-video?${params}`, { method: 'POST', headers: { 'Content-Type': media.type || 'video/mp4' }, body: media });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Facebook publishing failed.');
-      const event = { id: `publish-${Date.now()}`, status: 'published', postId: result.id, pageId: result.pageId, pageName: result.pageName, permalinkUrl: result.permalinkUrl || '', publishedAt: result.publishedAt || new Date().toISOString(), attemptedAt: startedAt };
+      const event = { id: `publish-${Date.now()}`, status: 'published', postId: result.id, pageId: result.pageId, pageName: result.pageName, permalinkUrl: result.permalinkUrl || '', publishedAt: result.publishedAt || new Date().toISOString(), attemptedAt: startedAt, videoId: videoJob?.id || videoJob?.assetId };
       onUpdate({ publishResult: event, publishEvents: [...(template.publishEvents || []), event].slice(-100) });
     } catch (error) {
       const message = error.message || 'Facebook publishing failed.';
@@ -89,8 +94,8 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo,
           {metaPages.length > 0 && <label className="block text-xs text-white/65">Facebook Page<select value={pageId} onChange={(event) => { setPageId(event.target.value); onUpdate({ publishPageId: event.target.value }); }} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white focus:border-[#10B981] focus:outline-none">{metaPages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select></label>}
           {!metaPages.length && <button type="button" onClick={onConnectSocials} className="w-full rounded-lg border border-white/10 px-3 py-2.5 text-xs font-semibold text-white/70 hover:bg-white/5">Connect a Facebook Page in Social Accounts</button>}
           {template.publishResult?.status === 'published' ? <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-200"><div className="flex items-center gap-2"><Check className="h-4 w-4" />Published to {template.publishResult.pageName}</div><p className="mt-1 text-[10px] text-emerald-100/60">Post ID: {template.publishResult.postId}</p></div> : <>
-            {template.publishReview?.status === 'approved' ? <div className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-200"><Check className="h-4 w-4" />Approved for publishing</div> : <button onClick={approve} disabled={!caption.trim() || !videoUrl || !channelNames.length} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 py-3 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"><Check className="h-4 w-4" />Approve for publishing</button>}
-            {template.publishReview?.status === 'approved' && <button onClick={() => { setPublishError(''); setConfirmPublish(true); }} disabled={!metaPages.length || !pageId || publishing} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-3 text-xs font-bold text-emerald-100 hover:bg-[#10B981]/15 disabled:cursor-not-allowed disabled:opacity-40">{publishing ? <><LoaderCircle className="h-4 w-4 animate-spin" />Publishing…</> : 'Publish to Facebook Page'}</button>}
+            {template.automationMode === 'ai' && scheduledAutomation ? <div className="rounded-lg border border-[#10B981]/20 bg-[#10B981]/5 p-3 text-xs text-emerald-100">AI mode will create and publish this campaign automatically at the configured schedule.</div> : template.publishReview?.status === 'approved' ? <div className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-200"><Check className="h-4 w-4" />Approved for publishing</div> : <button onClick={approve} disabled={!caption.trim() || !videoUrl || !channelNames.length} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 py-3 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"><Check className="h-4 w-4" />{scheduledAutomation && template.automationMode === 'hybrid' ? 'Approve scheduled post' : 'Approve for publishing'}</button>}
+            {template.automationMode !== 'ai' && template.publishReview?.status === 'approved' && (scheduledAutomation ? <div className="rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-xs text-white/60">This approved post is scheduled for {scheduledAt}. The scheduler will publish it to the selected Page.</div> : <button onClick={() => { setPublishError(''); setConfirmPublish(true); }} disabled={!metaPages.length || !pageId || publishing} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-3 text-xs font-bold text-emerald-100 hover:bg-[#10B981]/15 disabled:cursor-not-allowed disabled:opacity-40">{publishing ? <><LoaderCircle className="h-4 w-4 animate-spin" />Publishing…</> : 'Publish to Facebook Page'}</button>)}
           </>}
           {publishError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-xs text-rose-200">{publishError}</p>}
           <p className="text-[10px] leading-relaxed text-white/35">Publishing sends this video and caption to Meta and makes it public on the selected Facebook Page. Review the final confirmation before continuing.</p>

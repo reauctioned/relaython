@@ -1,0 +1,10 @@
+X [ERROR] Unterminated string literal
+
+    vite.config.js:166:119:
+      166 │ ...lace(/&apos;/g, "'').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+          ╵                                                                    ^
+
+failed to load config from C:\Users\saura\Documents\Projects\relaython\vite.config.js
+9:48:18 AM [vite] Build failed with 1 error:
+vite.config.js:166:119: ERROR: Unterminated string literal
+9:48:18 AM [vite] server restart failed

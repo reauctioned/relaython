@@ -132,6 +132,7 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onRe
     setConfirmOpen(false);
     setError('');
     setGenerating(true);
+    onUpdate({ videoJob: { status: 'generating', createdAt: new Date().toISOString(), model: video.model, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: estimateUsd }, publishResult: null, publishReview: { status: 'needs-review' }, pendingScheduledPost: null });
     const style = template.styleVault || {};
     if (isLocalSample) {
       try {
@@ -141,11 +142,13 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onRe
         const assetId = `video-${template.id}`;
         let persisted = true;
         try { await storeVideoAsset(assetId, blob); } catch { persisted = false; }
-        onUpdate({ videoJob: { status: 'completed', createdAt: new Date().toISOString(), model: 'Local sample renderer · not AI generated', duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: 0, mimeType: blob.type, sizeBytes: blob.size, isSample: true, ...(persisted ? { assetId } : {}) } });
+        const completedJob = { id: `video-${Date.now()}`, status: 'completed', createdAt: new Date().toISOString(), model: 'Local sample renderer · not AI generated', duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: 0, mimeType: blob.type, sizeBytes: blob.size, isSample: true, ...(persisted ? { assetId } : {}) };
+        onUpdate({ videoJob: completedJob, videoEvents: [...(template.videoEvents || []), completedJob].slice(-100) });
         if (!persisted) setError('Sample rendered, but browser storage was unavailable. Download the video now to keep it.');
       } catch (renderError) {
         setError(renderError.message || 'Could not render the local sample.');
-        onUpdate({ videoJob: { status: 'failed', createdAt: new Date().toISOString(), model: 'Local sample renderer', duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: 0, error: renderError.message } });
+        const failedJob = { id: `video-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: 'Local sample renderer', duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: 0, error: renderError.message };
+        onUpdate({ videoJob: failedJob, videoEvents: [...(template.videoEvents || []), failedJob].slice(-100) });
       } finally { setGenerating(false); }
       return;
     }
@@ -159,7 +162,6 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onRe
       `Brand colors: ${style.colorCues || 'Follow the selected template references.'}`,
       'Create a cohesive, short-form social video. Do not render readable text into the frames; leave space for captions and overlays to be added in editing.',
     ].filter(Boolean).join('\n\n');
-    onUpdate({ videoJob: { status: 'generating', createdAt: new Date().toISOString(), model: video.model, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: estimateUsd } });
     try {
       const response = await fetch('/api/generate-video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -176,11 +178,13 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onRe
       const assetId = `video-${template.id}`;
       let persisted = true;
       try { await storeVideoAsset(assetId, blob); } catch { persisted = false; }
-      onUpdate({ videoJob: { status: 'completed', createdAt: new Date().toISOString(), model: video.model, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: estimateUsd, mimeType: blob.type, sizeBytes: blob.size, ...(persisted ? { assetId } : {}) } });
+      const completedJob = { id: `video-${Date.now()}`, status: 'completed', createdAt: new Date().toISOString(), model: video.model, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: estimateUsd, mimeType: blob.type, sizeBytes: blob.size, ...(persisted ? { assetId } : {}) };
+      onUpdate({ videoJob: completedJob, videoEvents: [...(template.videoEvents || []), completedJob].slice(-100) });
       if (!persisted) setError('Video generated, but browser storage was unavailable. Download the MP4 now to keep it.');
     } catch (generationError) {
       setError(generationError.message);
-      onUpdate({ videoJob: { status: 'failed', createdAt: new Date().toISOString(), model: video.model, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: estimateUsd, error: generationError.message } });
+      const failedJob = { id: `video-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: video.model, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, channels: video.channels, estimatedCostUsd: estimateUsd, error: generationError.message };
+      onUpdate({ videoJob: failedJob, videoEvents: [...(template.videoEvents || []), failedJob].slice(-100) });
     } finally {
       setGenerating(false);
     }

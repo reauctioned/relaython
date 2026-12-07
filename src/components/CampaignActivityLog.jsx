@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock3, ExternalLink, Film, ScrollText } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock3, ExternalLink, Film, Search, ScrollText } from 'lucide-react';
 
 const CHANNEL_LABELS = {
   'instagram-reels': 'Instagram Reels',
@@ -16,11 +16,15 @@ function formatDate(value) {
 
 export default function CampaignActivityLog({ templates }) {
   const [filter, setFilter] = useState('all');
+  const [kindFilter, setKindFilter] = useState('all');
+  const [templateFilter, setTemplateFilter] = useState('all');
+  const [dateFilter, setDateFilter] = useState('all');
+  const [search, setSearch] = useState('');
   const entries = useMemo(() => templates.flatMap((template) => {
     const events = [];
-    const job = template.videoJob;
-    if (job?.createdAt) events.push({
-      id: `${template.id}-video-${job.createdAt}`,
+    const jobs = template.videoEvents?.length ? template.videoEvents : (template.videoJob ? [template.videoJob] : []);
+    for (const job of jobs) if (job?.createdAt) events.push({
+      id: `${template.id}-${job.id || `video-${job.createdAt}`}`,
       template,
       kind: 'generation',
       title: job.status === 'completed' ? 'Video generated' : job.status === 'failed' ? 'Video generation failed' : 'Video generation started',
@@ -33,19 +37,20 @@ export default function CampaignActivityLog({ templates }) {
       cost: job.estimatedCostUsd,
       detail: job.error,
     });
-    const approval = template.publishReview;
-    if (approval?.status === 'approved' && approval.approvedAt) events.push({
-      id: `${template.id}-approved-${approval.approvedAt}`,
+    const job = template.videoJob;
+    const approvals = template.approvalEvents?.length ? template.approvalEvents : (template.publishReview?.status === 'approved' ? [template.publishReview] : []);
+    for (const approval of approvals) if (approval?.status === 'approved' && approval.approvedAt) events.push({
+      id: `${template.id}-${approval.id || `approved-${approval.approvedAt}`}`,
       template,
       kind: 'approval',
       title: 'Approved for publishing',
       status: 'approved',
       timestamp: approval.approvedAt,
       channels: approval.channels || job?.channels || [],
-      model: job?.model,
-      duration: job?.duration,
-      resolution: job?.resolution,
-      cost: job?.estimatedCostUsd,
+      model: approval.model || job?.model,
+      duration: approval.duration ?? job?.duration,
+      resolution: approval.resolution || job?.resolution,
+      cost: approval.estimatedCostUsd ?? job?.estimatedCostUsd,
     });
     const publishEvents = template.publishEvents?.length ? template.publishEvents : (template.publishResult ? [template.publishResult] : []);
     for (const publish of publishEvents) {
@@ -68,19 +73,45 @@ export default function CampaignActivityLog({ templates }) {
     }
     return events;
   }).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)), [templates]);
-  const visible = filter === 'all' ? entries : entries.filter((entry) => entry.status === filter);
+  const visible = entries.filter((entry) => {
+    if (filter !== 'all' && entry.status !== filter) return false;
+    if (kindFilter !== 'all' && entry.kind !== kindFilter) return false;
+    if (templateFilter !== 'all' && entry.template.id !== templateFilter) return false;
+    if (dateFilter !== 'all') {
+      const days = Number(dateFilter);
+      if (new Date(entry.timestamp).getTime() < Date.now() - days * 24 * 60 * 60 * 1000) return false;
+    }
+    const query = search.trim().toLocaleLowerCase();
+    if (query) {
+      const haystack = [entry.title, entry.status, entry.template.title, entry.template.code, entry.pageName, entry.postId, entry.model, entry.detail, ...(entry.channels || [])].filter(Boolean).join(' ').toLocaleLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+  const resetFilters = () => { setFilter('all'); setKindFilter('all'); setTemplateFilter('all'); setDateFilter('all'); setSearch(''); };
 
   return (
     <main className="mx-auto w-full max-w-6xl space-y-7 px-6 py-8 sm:px-10">
-      <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">Workspace activity</p><h1 className="mt-1 text-2xl font-bold">Campaign Logs</h1><p className="mt-2 max-w-2xl text-sm text-white/60">Review generation, approval, and social publishing activity saved with your templates.</p></div><label className="text-xs text-white/55">Show<select value={filter} onChange={(event) => setFilter(event.target.value)} className="ml-2 h-9 rounded-lg border border-white/10 bg-[#262626] px-3 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All activity</option><option value="completed">Generated</option><option value="failed">Failed</option><option value="approved">Approved</option><option value="published">Published</option><option value="generating">In progress</option></select></label></header>
+      <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">Workspace activity</p><h1 className="mt-1 text-2xl font-bold">Campaign Logs</h1><p className="mt-2 max-w-2xl text-sm text-white/60">Review generation, approval, and social publishing activity saved with your templates.</p></div></header>
 
-      <section className="overflow-hidden rounded-2xl border border-white/10 bg-[#262626] shadow-lg"><div className="flex items-center justify-between border-b border-white/10 px-5 py-4"><div className="flex items-center gap-2 text-sm font-semibold"><ScrollText className="h-4 w-4 text-[#10B981]" />Activity history</div><span className="text-[10px] text-white/40">{visible.length} {visible.length === 1 ? 'event' : 'events'}</span></div>
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-4 shadow-lg">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1.5fr)_repeat(4,minmax(130px,1fr))_auto]">
+          <label className="relative block"><span className="sr-only">Search campaign activity</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search campaigns, Pages, IDs…" className="h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] pl-9 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#10B981] focus:outline-none" /></label>
+          <label className="text-[10px] text-white/45">Status<select value={filter} onChange={(event) => setFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All statuses</option><option value="completed">Generated</option><option value="failed">Failed</option><option value="approved">Approved</option><option value="published">Published</option><option value="generating">In progress</option></select></label>
+          <label className="text-[10px] text-white/45">Event type<select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All event types</option><option value="generation">Video generation</option><option value="approval">Approvals</option><option value="publish">Publishing</option></select></label>
+          <label className="text-[10px] text-white/45">Campaign<select value={templateFilter} onChange={(event) => setTemplateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All campaigns</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.code} · {template.title}</option>)}</select></label>
+          <label className="text-[10px] text-white/45">Date range<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+          <button type="button" onClick={resetFilters} className="self-end rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/60 hover:bg-white/5">Reset</button>
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-white/10 bg-[#262626] shadow-lg"><div className="flex items-center justify-between border-b border-white/10 px-5 py-4"><div className="flex items-center gap-2 text-sm font-semibold"><ScrollText className="h-4 w-4 text-[#10B981]" />Activity history</div><span className="text-[10px] text-white/40">{visible.length} of {entries.length} {entries.length === 1 ? 'event' : 'events'}</span></div>
         {visible.length ? <div className="divide-y divide-white/5">{visible.map((entry) => {
           const approved = entry.status === 'approved' || entry.status === 'published';
           const failed = entry.status === 'failed';
           const Icon = approved ? CheckCircle2 : failed ? CircleAlert : entry.kind === 'generation' ? Film : Clock3;
           return <article key={entry.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[1fr_auto] sm:items-center"><div className="flex min-w-0 items-start gap-3"><div className={`mt-0.5 rounded-lg border p-2 ${approved ? 'border-emerald-400/20 bg-emerald-400/5 text-emerald-300' : failed ? 'border-rose-400/20 bg-rose-400/5 text-rose-300' : 'border-white/10 bg-white/5 text-[#10B981]'}`}><Icon className="h-4 w-4" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="text-xs font-semibold">{entry.title}</h2><span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/45">{entry.status}</span></div><p className="mt-1 truncate text-xs text-white/60">{entry.template.code} · {entry.template.title}{entry.pageName ? ` · ${entry.pageName}` : ''}</p><p className="mt-1 text-[10px] text-white/40">{[entry.model, entry.duration && `${entry.duration}s`, entry.resolution].filter(Boolean).join(' · ') || 'Campaign activity'}{Number.isFinite(entry.cost) ? ` · est. $${entry.cost.toFixed(2)}` : ''}{entry.postId ? ` · post ${entry.postId}` : ''}</p>{entry.detail && <p className="mt-1 text-[10px] text-rose-200/70">{entry.detail}</p>}{entry.permalinkUrl && <a href={entry.permalinkUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-300 hover:text-emerald-200">View post <ExternalLink className="h-3 w-3" /></a>}<div className="mt-2 flex flex-wrap gap-1.5">{entry.channels.map((channel) => <span key={channel} className="rounded-full bg-white/5 px-2 py-1 text-[9px] text-white/45">{CHANNEL_LABELS[channel] || channel}</span>)}</div></div></div><time className="whitespace-nowrap text-[10px] text-white/40">{formatDate(entry.timestamp)}</time></article>;
-        })}</div> : <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center"><ScrollText className="h-8 w-8 text-white/20" /><h2 className="mt-4 text-sm font-semibold">No matching activity yet</h2><p className="mt-2 max-w-md text-xs leading-relaxed text-white/45">Generated clips and campaign approvals will appear here automatically. Social publishing events will be added when publishing is connected.</p></div>}
+        })}</div> : <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center"><ScrollText className="h-8 w-8 text-white/20" /><h2 className="mt-4 text-sm font-semibold">No matching activity</h2><p className="mt-2 max-w-md text-xs leading-relaxed text-white/45">Try a different search or filter. Generation, approvals, and Facebook publishing attempts appear here.</p><button type="button" onClick={resetFilters} className="mt-4 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Clear filters</button></div>}
       </section>
       <p className="text-[10px] leading-relaxed text-white/35">Activity is stored with campaign templates in this browser. Publishing entries show successful posts and failed attempts, including the selected Facebook Page and Meta post ID when available.</p>
     </main>

@@ -32,6 +32,7 @@ function ideaBoardApi(apiKey) {
           }
 
           const style = template?.styleVault || {}
+          const trendKeywords = Array.isArray(template?.trendKeywords) ? template.trendKeywords.filter((keyword) => typeof keyword === 'string').slice(0, 20) : []
           const systemPrompt = [
             'You are the short-form video scriptwriter for Technergy campaigns.',
             'Turn the user brief into a practical, original short-form video script. Respect the selected campaign template and style notes.',
@@ -39,6 +40,7 @@ function ideaBoardApi(apiKey) {
             'Keep the script concise for a 15–30 second vertical social video. Avoid unsupported factual claims and generic hype.',
             `Campaign template: ${template?.title || 'Untitled'}; goal and context: ${template?.description || 'Not specified'}; tone: ${template?.tone || 'Conversational'}.`,
             `Voice: ${style.voice || 'Clear, human, specific.'}; visual style: ${style.visualStyle || 'Not specified'}; preferred phrases: ${style.preferredPhrases || 'None'}; avoid: ${style.avoidList || 'None'}; colors: ${style.colorCues || 'None'}.`,
+            `Optional trend keywords selected by the user: ${trendKeywords.length ? trendKeywords.join(', ') : 'None'}. Use only when relevant to the campaign and audience; do not force a trend, invent popularity statistics, or make unsupported claims.`,
           ].join('\n')
           const contents = [
             ...history.slice(-8).map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
@@ -151,6 +153,54 @@ function providerStatusApi(apiKey) {
         }
         response.statusCode = 200
         response.end(JSON.stringify({ providers: [{ id: 'google', name: 'Google Gemini', connected: Boolean(apiKey), models: apiKey ? ['gemini-3.5-flash', 'gemini-omni-1.2-flash'] : [] }] }))
+      })
+    },
+  }
+}
+
+function trendDiscoveryApi() {
+  const cache = new Map()
+  const allowedGeos = new Set(['NP', 'US', 'GB', 'IN', 'CA', 'AU', 'DE', 'FR', 'JP', 'BR'])
+  const decodeXml = (value = '') => value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([\da-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .trim()
+  const tagValue = (block, tag) => decodeXml(block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i'))?.[1] || '')
+  return {
+    name: 'trend-discovery-api',
+    configureServer(server) {
+      server.middlewares.use('/api/trends', async (request, response) => {
+        response.setHeader('Cache-Control', 'no-store')
+        response.setHeader('Content-Type', 'application/json')
+        const json = (status, body) => { response.statusCode = status; response.end(JSON.stringify(body)) }
+        if (request.method !== 'GET') return json(405, { error: 'Method not allowed' })
+        try {
+          const url = new URL(request.url, 'http://localhost')
+          const geo = (url.searchParams.get('geo') || 'NP').toUpperCase()
+          if (!allowedGeos.has(geo)) return json(400, { error: 'Choose a supported country region.' })
+          const cached = cache.get(geo)
+          if (cached && Date.now() - cached.fetchedAt < 15 * 60 * 1000) return json(200, cached)
+          const feedUrl = new URL('https://trends.google.com/trending/rss')
+          feedUrl.searchParams.set('geo', geo)
+          const upstream = await fetch(feedUrl, { headers: { 'User-Agent': 'TechnergyEngine/1.0 (local trend discovery)' }, signal: AbortSignal.timeout(15000) })
+          if (!upstream.ok) return json(502, { error: `Google Trends returned ${upstream.status}. Try again shortly.` })
+          const xml = await upstream.text()
+          const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].map(([, block], index) => ({
+            id: `${geo}-${index}-${Buffer.from(tagValue(block, 'title')).toString('base64url').slice(0, 12)}`,
+            query: tagValue(block, 'title'),
+            traffic: tagValue(block, 'ht:approx_traffic'),
+            publishedAt: tagValue(block, 'pubDate'),
+            link: tagValue(block, 'link'),
+          })).filter((item) => item.query).slice(0, 25)
+          if (!items.length) return json(502, { error: 'The trend feed returned no usable topics. Try again later.' })
+          const result = { geo, source: 'Google Trends Trending Now RSS', sourceUrl: feedUrl.toString(), fetchedAt: new Date().toISOString(), items }
+          cache.set(geo, result)
+          return json(200, result)
+        } catch (error) {
+          return json(error.name === 'TimeoutError' ? 504 : 502, { error: error.name === 'TimeoutError' ? 'Google Trends took too long to respond.' : 'Could not load Google Trends. Check your connection and try again.' })
+        }
       })
     },
   }
@@ -304,6 +354,6 @@ function metaSocialApi({ appId, appSecret, redirectUri }) {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI })],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI })],
   }
 })

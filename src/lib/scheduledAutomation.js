@@ -1,0 +1,172 @@
+import { readVideoAsset, storeVideoAsset } from './mediaAssets';
+
+const RATES = { '360p': 0.023, '720p': 0.07, '1080p': 0.104 };
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+function nextSlot(slot, postsPerWeek, now = Date.now()) {
+  const interval = WEEK / Math.max(1, Number(postsPerWeek) || 1);
+  let next = new Date(slot).getTime() + interval;
+  while (next <= now) next += interval;
+  return new Date(next).toISOString();
+}
+
+function append(list, event, limit = 100) {
+  return [...(Array.isArray(list) ? list : []), event].slice(-limit);
+}
+
+function pickCaption(script, fallback) {
+  const found = script.match(/(?:social\s+)?(?:post\s+)?caption\s*[:\-]\s*([\s\S]*?)(?=\n\s*(?:hashtags?|call\s+to\s+action|cta)\s*[:\-]|$)/i)?.[1]?.trim();
+  return (found || fallback || '').slice(0, 2200);
+}
+
+async function readJson(response) {
+  return response.json().catch(() => ({}));
+}
+
+async function prepareCampaign(template, slotAt) {
+  const schedule = template.automationSchedule || {};
+  if (template.videoSettings?.model === 'local-sample-renderer') throw new Error('Automated campaigns require the connected Gemini Omni video model. The local sample renderer is for manual testing only.');
+  const metaResponse = await fetch('/api/meta/status', { cache: 'no-store' });
+  const meta = await readJson(metaResponse);
+  if (!meta.connected || !template.publishPageId || !meta.pages?.some((page) => page.id === template.publishPageId)) throw new Error('Connect Meta and select a Facebook Page before turning on automated campaign preparation.');
+  const videoSettings = template.videoSettings || {};
+  const duration = Math.max(3, Math.min(15, Math.round(Number(videoSettings.duration) || 8)));
+  const aspectRatio = ['9:16', '16:9'].includes(videoSettings.aspectRatio) ? videoSettings.aspectRatio : '9:16';
+  const resolution = Object.hasOwn(RATES, videoSettings.resolution) ? videoSettings.resolution : '720p';
+  const maxSpendUsd = Math.max(0, Number(videoSettings.maxSpendUsd) || 1.25);
+  const estimatedCostUsd = duration * RATES[resolution];
+  if (maxSpendUsd < estimatedCostUsd) throw new Error(`Per-video cap is below the estimated $${estimatedCostUsd.toFixed(2)} generation cost.`);
+  const weeklyCap = Number(schedule.weeklySpendCapUsd) || 0;
+  const estimatedWeekly = estimatedCostUsd * (Number(schedule.postsPerWeek) || 1);
+  const recentSpend = (template.videoEvents || []).filter((event) => event.status === 'completed' && Date.now() - new Date(event.createdAt).getTime() < WEEK).reduce((sum, event) => sum + (Number(event.estimatedCostUsd) || 0), 0);
+  if (weeklyCap <= 0 || estimatedWeekly > weeklyCap || recentSpend + estimatedCostUsd > weeklyCap) throw new Error(`Weekly generation estimate is $${estimatedWeekly.toFixed(2)} with $${recentSpend.toFixed(2)} already used, above the configured $${weeklyCap.toFixed(2)} weekly cap.`);
+  const trendResponse = await fetch(`/api/trends?geo=${encodeURIComponent(schedule.region || 'NP')}`, { cache: 'no-store' });
+  const trendData = await readJson(trendResponse);
+  if (!trendResponse.ok) throw new Error(trendData.error || 'Could not collect current trend references.');
+  const trendKeywords = [...new Set([...(trendData.items || []).slice(0, 3).map((item) => item.query), ...(template.trendKeywords || [])])].slice(0, 20);
+  const campaignContext = [
+    `Prepare the scheduled ${template.automationMode === 'hybrid' ? 'hybrid' : 'autonomous'} campaign for ${template.title}.`,
+    `Campaign objective: ${template.description || 'Create a useful short-form campaign relevant to this brand.'}`,
+    `Use these current search trends only as optional references and only when they are relevant: ${trendKeywords.join(', ') || 'No suitable trend references.'}`,
+    'Write a brand-safe 8-second social video script with a concise hook and a separate, publish-ready social caption. Do not invent facts, trend statistics, or brand claims.',
+  ].join('\n');
+  const scriptResponse = await fetch('/api/idea-board', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: campaignContext, template: { ...template, trendKeywords }, history: [], maxOutputTokens: 900 }),
+  });
+  const scriptResult = await readJson(scriptResponse);
+  if (!scriptResponse.ok || !scriptResult.text) throw new Error(scriptResult.error || 'Could not prepare the scheduled campaign script.');
+
+  const visualPrompt = [
+    `Campaign: ${template.title}.`, `Script: ${scriptResult.text}`,
+    trendKeywords.length ? `Relevant trend references: ${trendKeywords.join(', ')}.` : '',
+    `Brand visual style: ${template.styleVault?.visualStyle || 'Polished, clear, brand-safe social creative.'}`,
+    `Brand colors: ${template.styleVault?.colorCues || 'Use campaign template colors.'}`,
+    'Create concise short-form visuals; do not render readable text into the frames.',
+  ].filter(Boolean).join('\n\n');
+  const videoResponse = await fetch('/api/generate-video', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: visualPrompt, duration, aspectRatio, resolution, maxSpendUsd }),
+  });
+  if (!videoResponse.ok) {
+    const result = await readJson(videoResponse);
+    throw new Error(result.error || 'Scheduled video generation failed.');
+  }
+  const blob = await videoResponse.blob();
+  if (!blob.type.startsWith('video/')) throw new Error('The video provider returned an unsupported file.');
+  const createdAt = new Date().toISOString();
+  const videoId = `video-${template.id}-${Date.now()}`;
+  await storeVideoAsset(videoId, blob);
+  const videoJob = {
+    id: videoId, status: 'completed', createdAt, model: 'gemini-omni-1.2-flash', duration, aspectRatio, resolution,
+    channels: ['facebook-reels'], estimatedCostUsd, mimeType: blob.type, sizeBytes: blob.size, assetId: videoId, automated: true,
+  };
+  const caption = pickCaption(scriptResult.text, template.postCaption || `A new idea from ${template.title}.`);
+  return {
+    trendKeywords,
+    ideaBoard: { ...(template.ideaBoard || {}), script: scriptResult.text, model: scriptResult.model, usage: scriptResult.usage, messages: [{ role: 'user', content: campaignContext }, { role: 'assistant', content: scriptResult.text }] },
+    postCaption: caption,
+    videoJob,
+    videoEvents: append(template.videoEvents, videoJob),
+    publishReview: { status: 'needs-review' },
+    publishResult: null,
+    pendingScheduledPost: { status: template.automationMode === 'hybrid' ? 'awaiting-approval' : 'ready-to-publish', scheduledFor: slotAt, createdAt, videoId },
+  };
+}
+
+async function publishVideo(template, job, slotAt) {
+  const statusResponse = await fetch('/api/meta/status', { cache: 'no-store' });
+  const meta = await readJson(statusResponse);
+  const pageId = template.publishPageId;
+  const page = meta.pages?.find((item) => item.id === pageId);
+  if (!meta.connected || !pageId || !page) throw new Error('Connect Meta and select a Facebook Page before scheduled publishing.');
+  if (!job?.assetId) throw new Error('The approved video asset is unavailable for scheduled publishing.');
+  const blob = await readVideoAsset(job.assetId);
+  if (!blob) throw new Error('The scheduled video is missing from browser storage. Generate a new video.');
+  const params = new URLSearchParams({ pageId, title: template.title, caption: template.postCaption || '' });
+  const response = await fetch(`/api/meta/publish-video?${params}`, { method: 'POST', headers: { 'Content-Type': blob.type || job.mimeType || 'video/mp4' }, body: blob });
+  const result = await readJson(response);
+  if (!response.ok) throw new Error(result.error || 'Meta rejected the scheduled post.');
+  const event = { id: `scheduled-${Date.now()}`, status: 'published', postId: result.id, pageId: result.pageId, pageName: result.pageName || page.name, permalinkUrl: result.permalinkUrl || '', publishedAt: result.publishedAt || new Date().toISOString(), attemptedAt: new Date().toISOString(), scheduledFor: slotAt, videoId: job.id || job.assetId };
+  return event;
+}
+
+export async function processScheduledCampaign(template) {
+  const schedule = template.automationSchedule || {};
+  if (!schedule.enabled || !schedule.nextRunAt) return null;
+  const mode = template.automationMode || 'manual';
+  const slotTime = new Date(schedule.nextRunAt).getTime();
+  if (!Number.isFinite(slotTime)) return null;
+  const now = Date.now();
+  let patch = {};
+
+  if (mode === 'hybrid') {
+    const pending = template.pendingScheduledPost;
+    if (pending?.scheduledFor === schedule.nextRunAt && pending.status === 'awaiting-approval') {
+      if (now < slotTime || template.publishReview?.status !== 'approved') return null;
+      try {
+        const event = await publishVideo(template, template.videoJob, schedule.nextRunAt);
+        return { publishResult: event, publishEvents: append(template.publishEvents, event), pendingScheduledPost: { ...pending, status: 'published' }, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
+      } catch (error) {
+        const event = { id: `scheduled-${Date.now()}`, status: 'failed', pageId: template.publishPageId, pageName: 'Facebook Page', attemptedAt: new Date().toISOString(), scheduledFor: schedule.nextRunAt, error: error.message };
+        return { publishResult: event, publishEvents: append(template.publishEvents, event), pendingScheduledPost: { ...pending, status: 'publish-failed' }, automationSchedule: { ...schedule, enabled: false, lastError: error.message } };
+      }
+    }
+    if (pending?.scheduledFor === schedule.nextRunAt) return null;
+    const prepTime = slotTime - Math.max(2, Number(schedule.prepLeadHours) || 24) * 60 * 60 * 1000;
+    if (now < prepTime) return null;
+    try {
+      patch = await prepareCampaign(template, schedule.nextRunAt);
+      return { ...patch, automationSchedule: { ...schedule, lastError: '' } };
+    } catch (error) {
+      const event = { id: `automation-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: 'Scheduled campaign automation', channels: ['facebook-reels'], error: error.message };
+      return { videoJob: event, videoEvents: append(template.videoEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } };
+    }
+  }
+
+  if (now < slotTime) return null;
+  if (mode === 'ai') {
+    try {
+      patch = await prepareCampaign(template, schedule.nextRunAt);
+      const event = await publishVideo({ ...template, ...patch }, patch.videoJob, schedule.nextRunAt);
+      return { ...patch, publishResult: event, publishEvents: append(template.publishEvents, event), pendingScheduledPost: { ...patch.pendingScheduledPost, status: 'published' }, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
+    } catch (error) {
+      const event = { id: `automation-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: 'Scheduled campaign automation', channels: ['facebook-reels'], error: error.message };
+      return { videoJob: event, videoEvents: append(template.videoEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } };
+    }
+  }
+
+  const hasAlreadyPublished = template.publishEvents?.some((event) => event.status === 'published' && (event.videoId === template.videoJob?.id || event.videoId === template.videoJob?.assetId));
+  if (template.publishReview?.status !== 'approved' || !template.videoJob?.assetId || !template.postCaption?.trim() || hasAlreadyPublished) {
+    const message = 'Manual mode skipped a scheduled slot because there was no new approved video and caption ready.';
+    const event = { id: `scheduled-${Date.now()}`, status: 'failed', pageId: template.publishPageId, pageName: 'Facebook Page', attemptedAt: new Date().toISOString(), scheduledFor: schedule.nextRunAt, error: message };
+    return { publishEvents: append(template.publishEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: message } };
+  }
+  try {
+    const event = await publishVideo(template, template.videoJob, schedule.nextRunAt);
+    return { publishResult: event, publishEvents: append(template.publishEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
+  } catch (error) {
+    const event = { id: `scheduled-${Date.now()}`, status: 'failed', pageId: template.publishPageId, pageName: 'Facebook Page', attemptedAt: new Date().toISOString(), scheduledFor: schedule.nextRunAt, error: error.message };
+    return { publishResult: event, publishEvents: append(template.publishEvents, event), automationSchedule: { ...schedule, enabled: false, lastError: error.message } };
+  }
+}

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowRight, Bot, LoaderCircle, MessageSquareText, Send, Sparkles, UserRound } from 'lucide-react';
+import { ArrowRight, Bot, LoaderCircle, MessageSquareText, Plus, Send, Sparkles, UserRound, X } from 'lucide-react';
 
 export default function IdeaBoard({ template, onUpdate, onGoToVideo }) {
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [maxOutputTokens, setMaxOutputTokens] = useState(900);
+  const [keywordInput, setKeywordInput] = useState('');
   const messages = template.ideaBoard?.messages || [];
   const script = template.ideaBoard?.script || '';
 
@@ -42,6 +43,13 @@ export default function IdeaBoard({ template, onUpdate, onGoToVideo }) {
   };
 
   const clearConversation = () => onUpdate({ ideaBoard: { messages: [], script: '', usage: null, model: null } });
+  const addKeyword = () => {
+    const keyword = keywordInput.trim().slice(0, 80);
+    if (!keyword || (template.trendKeywords || []).some((item) => item.toLocaleLowerCase() === keyword.toLocaleLowerCase())) return;
+    onUpdate({ trendKeywords: [...(template.trendKeywords || []), keyword].slice(0, 20) });
+    setKeywordInput('');
+  };
+  const removeKeyword = (keyword) => onUpdate({ trendKeywords: (template.trendKeywords || []).filter((item) => item !== keyword) });
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
@@ -49,6 +57,7 @@ export default function IdeaBoard({ template, onUpdate, onGoToVideo }) {
         <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">{template.code} · {template.title}</p><h1 className="mt-1 text-2xl font-bold">Idea Board</h1><p className="mt-2 max-w-2xl text-sm text-white/60">Talk through a video idea, shape the script, and keep control of every draft before it reaches video generation.</p></div>
         <div className="rounded-xl border border-white/10 bg-[#262626] px-3 py-2 text-right"><span className="block text-[10px] uppercase tracking-wide text-white/40">Script model</span><span className="text-xs font-semibold text-white/80">Gemini 3.5 Flash</span><span className="block text-[10px] text-emerald-300">Free API tier*</span></div>
       </header>
+      <section className="space-y-3 rounded-xl border border-[#10B981]/20 bg-[#10B981]/5 p-4"><div><p className="text-xs font-semibold text-emerald-100">Keywords guiding this chatbot</p><p className="mt-1 text-[10px] text-white/45">Add several topics or remove any that don’t fit. The chatbot receives the full selected set.</p></div><div className="flex flex-wrap gap-2">{template.trendKeywords?.length ? template.trendKeywords.map((keyword) => <span key={keyword} className="inline-flex items-center gap-1 rounded-full border border-[#10B981]/20 bg-black/10 py-1 pl-2.5 pr-1.5 text-[10px] text-emerald-50/80">{keyword}<button type="button" aria-label={`Remove ${keyword}`} onClick={() => removeKeyword(keyword)} className="rounded-full p-0.5 text-white/45 hover:bg-white/10 hover:text-white"><X className="h-3 w-3" /></button></span>) : <span className="text-[10px] text-white/40">No keywords selected yet. Add some here or choose trends in Trend Radar.</span>}</div><div className="flex max-w-xl gap-2"><input value={keywordInput} onChange={(event) => setKeywordInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addKeyword(); } }} maxLength={80} placeholder="Add a keyword or topic" className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /><button type="button" onClick={addKeyword} disabled={!keywordInput.trim() || (template.trendKeywords || []).length >= 20} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 px-3 text-xs font-semibold text-white/70 hover:bg-white/5 disabled:opacity-40"><Plus className="h-3.5 w-3.5" />Add</button></div></section>
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#262626] shadow-lg">
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4"><div className="flex items-center gap-2 text-sm font-semibold"><MessageSquareText className="h-4 w-4 text-[#10B981]" />Campaign conversation</div><button type="button" onClick={clearConversation} disabled={!messages.length} className="rounded-lg px-2 py-1 text-xs text-white/45 transition hover:bg-white/5 hover:text-white disabled:opacity-30">Clear conversation</button></div>
         <div className="max-h-[430px] min-h-64 space-y-5 overflow-y-auto p-5 sm:p-6">

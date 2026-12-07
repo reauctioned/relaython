@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Menu,
   Plus,
@@ -36,6 +36,9 @@ import AIProviders from './components/AIProviders';
 import CampaignMediaReview from './components/CampaignMediaReview';
 import CampaignActivityLog from './components/CampaignActivityLog';
 import MetaConnections from './components/MetaConnections';
+import TrendRadar from './components/TrendRadar';
+import OperationalModes from './components/OperationalModes';
+import { processScheduledCampaign } from './lib/scheduledAutomation';
 
 const TONES = [
   'Corporate Authoritative',
@@ -89,6 +92,9 @@ export default function App() {
   const [sortBy, setSortBy] = useState('date');
 
   const [templates, setTemplates] = useState(loadTemplates);
+  const automationTemplatesRef = useRef(templates);
+  const automationLocksRef = useRef(new Set());
+  automationTemplatesRef.current = templates;
   const [providerStatus, setProviderStatus] = useState([]);
   const [team, setTeam] = useState(loadTeam);
   const [teamEmail, setTeamEmail] = useState('');
@@ -106,6 +112,28 @@ export default function App() {
       console.error('Unable to save campaign templates locally.', error);
     }
   }, [templates]);
+
+  useEffect(() => {
+    let stopped = false;
+    const runScheduledCampaigns = async () => {
+      if (stopped) return;
+      for (const template of automationTemplatesRef.current) {
+        if (!template.automationSchedule?.enabled || automationLocksRef.current.has(template.id)) continue;
+        automationLocksRef.current.add(template.id);
+        try {
+          const updates = await processScheduledCampaign(template);
+          if (updates && !stopped) setTemplates((current) => current.map((item) => item.id === template.id ? { ...item, ...updates } : item));
+        } catch (error) {
+          console.error(`Scheduled campaign ${template.code} could not run.`, error);
+        } finally {
+          automationLocksRef.current.delete(template.id);
+        }
+      }
+    };
+    const interval = window.setInterval(runScheduledCampaigns, 30_000);
+    runScheduledCampaigns();
+    return () => { stopped = true; window.clearInterval(interval); };
+  }, []);
 
   useEffect(() => {
     try {
@@ -730,6 +758,10 @@ export default function App() {
 
             {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onGoToVideo={() => setWorkspaceTab('video')} />}
 
+            {workspaceTab === 'trends' && <TrendRadar template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenIdeas={() => setWorkspaceTab('ideas')} />}
+
+            {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} />}
+
             {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} onReviewToPreview={() => setWorkspaceTab('preview')} providerStatus={providerStatus} />}
 
             {workspaceTab === 'preview' && <CampaignMediaReview template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToVideo={() => setWorkspaceTab('video')} onConnectSocials={() => setWorkspaceTab('oauth')} />}
@@ -773,7 +805,7 @@ export default function App() {
               </section>
             )}
 
-            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && (
+            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && workspaceTab !== 'trends' && workspaceTab !== 'modes' && (
               <div className="rounded-xl bg-[#FCFDFB] text-[#101719] p-8 shadow-lg space-y-2">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#10B981] font-bold">
                   <Sparkles className="w-4 h-4" />
