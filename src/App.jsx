@@ -353,35 +353,61 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5 text-white/60 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
 
-                {/* Workspace Navigation */}
-                <div className="space-y-1">
+                {/* Grouped Workspace Navigation */}
+                <div className="space-y-2">
                   {[
-                    { id: 'general', label: 'General Information', icon: Settings },
-                    { id: 'ideas', label: 'Idea Board', icon: Sparkles },
-                    { id: 'video', label: 'Create Video', icon: Film },
-                    { id: 'trends', label: 'Trend Radar', icon: Radar },
-                    { id: 'modes', label: 'Operational Mode', icon: Bot },
-                    { id: 'preview', label: 'Media Preview', icon: Film },
-                    { id: 'oauth', label: 'Social OAuth', icon: KeyRound },
-                    { id: 'vault', label: 'Style Vault', icon: ShieldCheck },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    const isActive = workspaceTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => setWorkspaceTab(item.id)}
-                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-                          isActive
-                            ? 'bg-white/10 text-[#FCFDFB]'
-                            : 'text-white/60 hover:text-[#FCFDFB] hover:bg-white/5'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
+                    {
+                      label: 'Overview',
+                      items: [{ id: 'general', label: 'General Information', icon: Settings }],
+                    },
+                    {
+                      label: 'Content',
+                      items: [
+                        { id: 'ideas', label: 'Idea Board', icon: Sparkles },
+                        { id: 'video', label: 'Create Video', icon: Film },
+                        { id: 'preview', label: 'Media Preview', icon: Film },
+                      ],
+                    },
+                    {
+                      label: 'Insights',
+                      items: [{ id: 'trends', label: 'Trend Radar', icon: Radar }],
+                    },
+                    {
+                      label: 'Settings',
+                      items: [
+                        { id: 'modes', label: 'Operational Mode', icon: Bot },
+                        { id: 'oauth', label: 'Social OAuth', icon: KeyRound },
+                        { id: 'vault', label: 'Style Vault', icon: ShieldCheck },
+                      ],
+                    },
+                  ].map((group) => (
+                    <details key={group.label} open={group.items.some((item) => workspaceTab === item.id)} className="group">
+                      <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/45 transition-colors hover:bg-white/5 hover:text-white/70 [&::-webkit-details-marker]:hidden">
+                        <span>{group.label}</span>
+                        <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="mt-1 space-y-1">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const isActive = workspaceTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => setWorkspaceTab(item.id)}
+                              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                                isActive
+                                  ? 'bg-white/10 text-[#FCFDFB]'
+                                  : 'text-white/60 hover:text-[#FCFDFB] hover:bg-white/5'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                              <span>{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  ))}
                 </div>
               </div>
             )}
