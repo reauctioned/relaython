@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Film, Image, Instagram, Layers3, LoaderCircle, Music2, Play, Smartphone, Youtube } from 'lucide-react';
+import { Download, Film, Instagram, Layers3, LoaderCircle, Music2, Play, Smartphone, Youtube } from 'lucide-react';
+import { readVideoAsset, storeVideoAsset } from '../lib/mediaAssets';
 
 const CHANNELS = [
   { id: 'instagram-reels', label: 'Instagram Reels', icon: Instagram },
@@ -15,41 +16,7 @@ const MODELS = [
 ];
 
 const VIDEO_RATES_PER_SECOND = { '360p': 0.023, '720p': 0.07, '1080p': 0.104 };
-const VIDEO_ASSET_DB = 'technergy.media.v1';
-
-function openVideoAssetStore() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(VIDEO_ASSET_DB, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('videos');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function storeVideoAsset(id, blob) {
-  const db = await openVideoAssetStore();
-  await new Promise((resolve, reject) => {
-    const transaction = db.transaction('videos', 'readwrite');
-    transaction.objectStore('videos').put(blob, id);
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-  db.close();
-}
-
-async function readVideoAsset(id) {
-  const db = await openVideoAssetStore();
-  const blob = await new Promise((resolve, reject) => {
-    const request = db.transaction('videos', 'readonly').objectStore('videos').get(id);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  return blob;
-}
-
-export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, providerStatus = [] }) {
+export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onReviewToPreview, providerStatus = [] }) {
   const [videoUrl, setVideoUrl] = useState('');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
@@ -155,7 +122,8 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, prov
       {error && <div role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 px-4 py-3 text-xs text-rose-200">{error}</div>}
       {!googleConnected && <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#262626] p-4"><div><p className="text-xs font-semibold">No video provider connected</p><p className="mt-1 text-[10px] text-white/45">Connect Google Gemini in workspace AI Providers to enable generation.</p></div><button onClick={() => window.dispatchEvent(new CustomEvent('technergy:navigate', { detail: 'ai-providers' }))} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Open AI Providers</button></div>}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#262626] p-4"><div><p className="text-xs font-semibold">{selectedModel.name}</p><p className="mt-1 text-[10px] text-white/45">{googleConnected ? selectedModel.note : 'Connect a provider to enable this model'} · {video.channels.length} destination{video.channels.length === 1 ? '' : 's'}</p></div><button onClick={() => { setError(''); setConfirmOpen(true); }} disabled={!googleConnected || !effectiveModel || !hasScript || !video.channels.length || estimateUsd > Number(video.maxSpendUsd) || generating} className="inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-4 py-2.5 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40">{generating ? <><LoaderCircle className="h-3.5 w-3.5 animate-spin" />Generating…</> : <><Play className="h-3.5 w-3.5" />Generate video · ~${estimateUsd.toFixed(2)}</>}</button></div>
-      {videoUrl && <p className="text-[10px] text-white/35">Video preview is available for this session. Download the MP4 to keep a copy; media storage will be added with the backend.</p>}
+      {videoUrl && <p className="text-[10px] text-white/35">The MP4 is saved in this browser for this template. Download a copy for use outside this device.</p>}
+      {videoUrl && <button onClick={onReviewToPreview} className="inline-flex items-center gap-2 rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-2.5 text-xs font-semibold text-emerald-100 hover:bg-[#10B981]/15">Continue to media review →</button>}
       {confirmOpen && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-video-title"><section className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-6 shadow-2xl"><div><h2 id="confirm-video-title" className="text-lg font-bold">Confirm paid generation</h2><p className="mt-2 text-sm leading-relaxed text-white/60">Generate a {video.duration}-second {video.aspectRatio} clip with {selectedModel.name} at {video.resolution}. Estimated cost: <strong className="text-white">${estimateUsd.toFixed(2)} USD</strong>.</p></div><p className="text-xs text-white/40">Google bills video generation separately. The final charge can vary with provider billing. Your configured clip cap is ${Number(video.maxSpendUsd).toFixed(2)}.</p><div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button onClick={() => setConfirmOpen(false)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button onClick={generateVideo} className="rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400">Confirm and generate</button></div></section></div>}
     </section>
   );

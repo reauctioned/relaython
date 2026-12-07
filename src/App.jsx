@@ -33,6 +33,7 @@ import {
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
 import AIProviders from './components/AIProviders';
+import CampaignMediaReview from './components/CampaignMediaReview';
 
 const TONES = [
   'Corporate Authoritative',
@@ -704,7 +705,9 @@ export default function App() {
 
             {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onGoToVideo={() => setWorkspaceTab('video')} />}
 
-            {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} providerStatus={providerStatus} />}
+            {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} onReviewToPreview={() => setWorkspaceTab('preview')} providerStatus={providerStatus} />}
+
+            {workspaceTab === 'preview' && <CampaignMediaReview template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToVideo={() => setWorkspaceTab('video')} />}
 
             {workspaceTab === 'vault' && (
               <section className="space-y-6">
@@ -743,7 +746,7 @@ export default function App() {
               </section>
             )}
 
-            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && (
+            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'preview' && (
               <div className="rounded-xl bg-[#FCFDFB] text-[#101719] p-8 shadow-lg space-y-2">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#10B981] font-bold">
                   <Sparkles className="w-4 h-4" />
