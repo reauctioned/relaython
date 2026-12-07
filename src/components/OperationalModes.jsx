@@ -15,8 +15,8 @@ const MODES = [
     name: 'Hybrid',
     icon: UsersRound,
     summary: 'AI prepares the campaign; you approve the post.',
-    details: 'At the preparation time, AI checks trends, drafts a script, and generates the video. It waits for your approval before the scheduled post goes public.',
-    path: ['AI collects relevant trend references', 'AI drafts the script and generates a video', 'You approve; it posts at the scheduled time'],
+    details: 'At the preparation time, AI checks trends and prepares the selected image or video. It waits for your approval before the scheduled post goes public.',
+    path: ['AI collects relevant trend references', 'AI drafts the campaign and generates your selected media', 'You approve; it posts at the scheduled time'],
   },
   {
     id: 'ai',
@@ -28,15 +28,18 @@ const MODES = [
   },
 ];
 
-export default function OperationalModes({ template, onUpdate, onOpenReview }) {
+export default function OperationalModes({ template, onUpdate, onOpenReview, automationRun }) {
   const [pages, setPages] = useState([]);
   useEffect(() => { fetch('/api/meta/status', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((result) => setPages(result?.pages || [])).catch(() => {}); }, []);
   const activeMode = MODES.find((mode) => mode.id === template.automationMode) || MODES[0];
   const schedule = template.automationSchedule || {};
   const cadence = Number(schedule.postsPerWeek) || 1;
   const videoSettings = template.videoSettings || {};
+  const imageSettings = template.imageSettings || {};
+  const hybridImage = activeMode.id === 'hybrid' && schedule.mediaType === 'image';
   const rate = { '360p': 0.023, '720p': 0.07, '1080p': 0.104 }[videoSettings.resolution] || 0.07;
-  const projectedWeeklyCost = (Number(videoSettings.duration) || 8) * rate * cadence;
+  const imageRate = { '512px': 0.045, '1K': 0.067, '2K': 0.101 }[imageSettings.resolution] || 0.067;
+  const projectedWeeklyCost = hybridImage ? imageRate * cadence : (Number(videoSettings.duration) || 8) * rate * cadence;
   const localTime = schedule.localTime || '10:00';
   const updateSchedule = (changes) => {
     const next = { ...schedule, ...changes };
@@ -53,6 +56,30 @@ export default function OperationalModes({ template, onUpdate, onOpenReview }) {
   const nextTime = schedule.nextRunAt ? new Date(schedule.nextRunAt) : null;
   const safeNextTime = nextTime && !Number.isNaN(nextTime.getTime()) ? nextTime.toLocaleString() : 'Enable scheduling to see the next run';
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time';
+  const isTimelineMode = activeMode.id === 'hybrid' || activeMode.id === 'ai';
+  const pendingPost = template.pendingScheduledPost;
+  const matchingHybridPending = activeMode.id === 'hybrid' && pendingPost?.scheduledFor === schedule.nextRunAt && pendingPost.status === 'awaiting-approval';
+  const slotTimestamp = nextTime?.getTime() || 0;
+  const preparationTimestamp = slotTimestamp - Math.max(2, Number(schedule.prepLeadHours) || 24) * 60 * 60 * 1000;
+  const timelineSteps = activeMode.id === 'hybrid'
+    ? ['Trend scan', hybridImage ? 'Generate image' : 'Generate video', 'Review and approve', 'Publish at scheduled time']
+    : ['Wait for scheduled time', 'Find trends and create media', 'Publish to Facebook Page'];
+  const timelineActiveIndex = automationRun
+    ? (automationRun.phase === 'trends' ? (activeMode.id === 'ai' ? 1 : 0) : automationRun.phase === 'creative' ? 1 : automationRun.phase === 'media' ? 1 : timelineSteps.length - 1)
+    : matchingHybridPending ? (template.publishReview?.status === 'approved' ? 3 : 2)
+      : activeMode.id === 'hybrid' ? 0 : (slotTimestamp > 0 && Date.now() >= slotTimestamp ? 1 : 0);
+  const timelineStatus = !schedule.enabled ? 'Schedule is off'
+    : schedule.lastError ? 'Needs attention · check Last run below'
+      : automationRun ? ({ trends: 'Checking current trends…', creative: 'Writing the campaign draft…', media: `Generating ${hybridImage ? 'image' : 'video'}…`, publishing: 'Publishing to Facebook…' }[automationRun.phase] || 'Campaign is running…')
+        : matchingHybridPending ? (template.publishReview?.status === 'approved' ? `Approved · waiting to publish at ${new Date(pendingPost.scheduledFor).toLocaleString()}` : 'Media is ready · waiting for your approval')
+          : activeMode.id === 'hybrid' && slotTimestamp > 0 && Date.now() >= preparationTimestamp ? 'Preparation window is open · checking for work every 30 seconds'
+            : activeMode.id === 'hybrid' && slotTimestamp > 0 ? `Preparation begins ${new Date(preparationTimestamp).toLocaleString()}`
+              : activeMode.id === 'hybrid' ? 'Set a scheduled post time to start the timeline'
+              : slotTimestamp > Date.now() ? `Waiting for ${safeNextTime}` : 'Waiting for the scheduled run…';
+  const completedThrough = automationRun
+    ? timelineActiveIndex - 1
+    : matchingHybridPending ? (template.publishReview?.status === 'approved' ? 2 : 1)
+      : activeMode.id === 'ai' && !automationRun ? -1 : -1;
   return (
     <main className="mx-auto w-full max-w-5xl space-y-6">
       <header><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">{template.code} · {template.title}</p><h1 className="mt-1 text-2xl font-bold">Operational Mode</h1><p className="mt-2 max-w-2xl text-sm text-white/60">Choose how much of this campaign workflow is guided by you or by AI. The selection is saved with this template.</p></header>
@@ -69,26 +96,32 @@ export default function OperationalModes({ template, onUpdate, onOpenReview }) {
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-[#262626] p-5 shadow-lg"><div><p className="text-xs font-semibold uppercase tracking-wide text-white/45">{activeMode.name} workflow</p><h2 className="mt-1 text-sm font-semibold">What happens in this mode</h2></div><ol className="mt-4 grid gap-2 sm:grid-cols-3">{activeMode.path.map((step, index) => <li key={step} className="flex items-start gap-3 rounded-xl border border-white/5 bg-[#1F1F1F] p-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#224b55]/40 font-mono text-[10px] text-emerald-200">0{index + 1}</span><span className="pt-1 text-xs leading-relaxed text-white/65">{step}</span></li>)}</ol></section>
-      {activeMode.id === 'hybrid' && template.pendingScheduledPost?.status === 'awaiting-approval' && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4"><div><p className="text-xs font-semibold text-amber-100">Scheduled campaign is ready for approval</p><p className="mt-1 text-[10px] text-amber-100/65">Generated video is prepared for {new Date(template.pendingScheduledPost.scheduledFor).toLocaleString()}.</p></div><button type="button" onClick={onOpenReview} className="rounded-lg border border-amber-200/20 px-3 py-2 text-xs font-semibold text-amber-50 hover:bg-amber-100/5">Review media</button></section>}
+      {activeMode.id === 'hybrid' && template.pendingScheduledPost?.status === 'awaiting-approval' && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4"><div><p className="text-xs font-semibold text-amber-100">Scheduled campaign is ready for approval</p><p className="mt-1 text-[10px] text-amber-100/65">Generated {template.pendingScheduledPost.mediaType === 'image' ? 'image' : 'video'} is prepared for {new Date(template.pendingScheduledPost.scheduledFor).toLocaleString()}.</p></div><button type="button" onClick={onOpenReview} className="rounded-lg border border-amber-200/20 px-3 py-2 text-xs font-semibold text-amber-50 hover:bg-amber-100/5">Review media</button></section>}
 
       <section className="space-y-5 rounded-2xl border border-white/10 bg-[#262626] p-5 shadow-lg">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-[#10B981]" /><h2 className="text-sm font-semibold">Posting schedule</h2></div><p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/45">Set a weekly target and local posting time. The schedule applies to {activeMode.name} mode.</p></div><label className="inline-flex items-center gap-2 text-xs font-semibold text-white/70"><input type="checkbox" checked={Boolean(schedule.enabled)} onChange={(event) => updateSchedule({ enabled: event.target.checked })} className="accent-[#10B981]" />Schedule enabled</label></div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <label className="text-xs text-white/60">Posts per week<input type="number" min="1" max="21" step="1" value={cadence} onChange={(event) => updateSchedule({ postsPerWeek: Math.max(1, Math.min(21, Number(event.target.value) || 1)) })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none" /></label>
           <label className="text-xs text-white/60">Preferred post time<input type="time" value={localTime} onChange={(event) => updateSchedule({ localTime: event.target.value || '10:00' })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none" /></label>
+          {activeMode.id === 'hybrid' && <label className="text-xs text-white/60">Campaign media<select value={schedule.mediaType || 'video'} disabled={template.pendingScheduledPost?.status === 'awaiting-approval'} onChange={(event) => updateSchedule({ mediaType: event.target.value })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none disabled:opacity-50"><option value="video">Short-form video</option><option value="image">Social image</option></select></label>}
           <label className="text-xs text-white/60">Trend region<select value={schedule.region || 'NP'} onChange={(event) => updateSchedule({ region: event.target.value })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none">{[['NP', 'Nepal'], ['IN', 'India'], ['US', 'United States'], ['GB', 'United Kingdom'], ['CA', 'Canada'], ['AU', 'Australia'], ['DE', 'Germany'], ['FR', 'France'], ['JP', 'Japan'], ['BR', 'Brazil']].map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select></label>
           <label className="text-xs text-white/60">Facebook Page<select value={template.publishPageId || ''} onChange={(event) => onUpdate({ publishPageId: event.target.value })} disabled={!pages.length} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none disabled:opacity-50"><option value="">{pages.length ? 'Select a Page' : 'Connect a Page first'}</option>{pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select></label>
           {activeMode.id === 'hybrid' && <label className="text-xs text-white/60">Preparation lead time (hours)<input type="number" min="2" max="72" value={schedule.prepLeadHours || 24} onChange={(event) => updateSchedule({ prepLeadHours: Math.max(2, Math.min(72, Number(event.target.value) || 24)) })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none" /></label>}
         </div>
         {activeMode.id !== 'manual' && <div className="grid gap-3 sm:grid-cols-[1fr_1fr]">
-          <label className="text-xs text-white/60">Weekly video generation spend cap (USD)<input type="number" min="0" max="1000" step="0.5" value={Number(schedule.weeklySpendCapUsd) || 0} onChange={(event) => updateSchedule({ weeklySpendCapUsd: Math.max(0, Number(event.target.value) || 0) })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none" /><span className="mt-1 block text-[10px] text-white/35">Estimated at current clip settings: ~${projectedWeeklyCost.toFixed(2)}/week. Set a cap at or above this estimate to allow automatic generation.</span></label>
-          <div className="rounded-xl border border-white/5 bg-[#1F1F1F] p-3 text-xs text-white/55"><p className="font-semibold text-white/75">Auto workflow</p><p className="mt-1 leading-relaxed">{activeMode.id === 'hybrid' ? 'AI prepares scripts and videos before each scheduled slot. You approve from Media Preview; approved media publishes at the slot time.' : 'AI prepares and publishes at each slot without a separate approval step.'}</p></div>
+          <label className="text-xs text-white/60">Weekly generation spend cap (USD)<input type="number" min="0" max="1000" step="0.5" value={Number(schedule.weeklySpendCapUsd) || 0} onChange={(event) => updateSchedule({ weeklySpendCapUsd: Math.max(0, Number(event.target.value) || 0) })} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white focus:border-[#10B981] focus:outline-none" /><span className="mt-1 block text-[10px] text-white/35">Estimated {hybridImage ? 'image' : 'clip'} generation: ~${projectedWeeklyCost.toFixed(2)}/week. Set a cap at or above this estimate to allow automatic generation.</span></label>
+          <div className="rounded-xl border border-white/5 bg-[#1F1F1F] p-3 text-xs text-white/55"><p className="font-semibold text-white/75">Auto workflow</p><p className="mt-1 leading-relaxed">{activeMode.id === 'hybrid' ? `AI prepares ${hybridImage ? 'an image' : 'scripts and videos'} before each scheduled slot. You approve from Media Preview; approved media publishes at the slot time.` : 'AI prepares and publishes at each slot without a separate approval step.'}</p></div>
         </div>}
+        {isTimelineMode && <section aria-label={`${activeMode.name} campaign timeline`} className="space-y-3 rounded-xl border border-white/10 bg-[#1F1F1F] p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-xs font-semibold text-white/80">Campaign timeline</h3><p className="mt-1 text-[10px] text-white/40">{activeMode.id === 'hybrid' ? 'Preparation, approval, and scheduled publishing' : 'Scheduled creation and automatic publishing'}</p></div><span role="status" className={`rounded-full border px-2.5 py-1 text-[10px] font-medium ${schedule.lastError ? 'border-rose-300/20 bg-rose-300/5 text-rose-200' : automationRun ? 'border-[#10B981]/25 bg-[#10B981]/10 text-emerald-100' : matchingHybridPending && template.publishReview?.status !== 'approved' ? 'border-amber-300/20 bg-amber-300/5 text-amber-100' : 'border-white/10 bg-white/[0.03] text-white/55'}`}>{timelineStatus}</span></div><div className="flex gap-1" aria-hidden="true">{timelineSteps.map((step, index) => <div key={step} className={`h-1.5 flex-1 rounded-full transition-colors ${schedule.enabled && (index <= completedThrough || index === timelineActiveIndex) ? (index === timelineActiveIndex && automationRun ? 'bg-[#10B981] animate-pulse' : 'bg-[#10B981]/70') : 'bg-white/10'}`} />)}</div><ol className={`grid gap-3 ${timelineSteps.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>{timelineSteps.map((step, index) => {
+          const complete = schedule.enabled && index <= completedThrough;
+          const current = schedule.enabled && index === timelineActiveIndex;
+          return <li key={step} className="flex items-start gap-2"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[9px] font-bold ${complete ? 'border-[#10B981]/40 bg-[#10B981]/15 text-emerald-200' : current ? 'border-[#10B981]/60 bg-[#10B981]/10 text-emerald-100' : 'border-white/10 bg-white/[0.03] text-white/35'}`}>{complete ? <Check className="h-3 w-3" /> : `0${index + 1}`}</span><span className={`pt-0.5 text-[10px] leading-snug ${current ? 'font-semibold text-white/85' : complete ? 'text-emerald-100/65' : 'text-white/40'}`}>{step}</span></li>;
+        })}</ol>{matchingHybridPending && template.publishReview?.status !== 'approved' && <button type="button" onClick={onOpenReview} className="rounded-lg border border-amber-200/20 px-3 py-2 text-[10px] font-semibold text-amber-50 hover:bg-amber-100/5">Review prepared media</button>}</section>}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4"><div><p className="text-xs font-semibold text-white/75">{schedule.enabled ? 'Next scheduled post' : 'Schedule paused'}</p><p className="mt-1 text-[10px] text-white/40">{schedule.enabled ? safeNextTime : 'Turn on Schedule enabled to activate this campaign cadence.'} · {timezone}</p>{schedule.lastError && <p role="alert" className="mt-2 text-[10px] text-rose-200">Last run: {schedule.lastError}</p>}</div><p className="text-[10px] text-white/35">{cadence} post{cadence === 1 ? '' : 's'} per week · approximately every {(168 / cadence).toFixed(1)} hours</p></div>
       </section>
       {schedule.enabled && <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 text-xs leading-relaxed text-amber-100/80">The current prototype scheduler runs only while this app and development server are open. Reconnect Meta after a server restart. Production unattended scheduling needs an always-on background worker and durable token storage.</p>}
       {schedule.enabled && !template.publishPageId && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/5 p-4 text-xs text-rose-200">Select a Facebook Page above before scheduled posts can be published.</p>}
-      {schedule.enabled && activeMode.id !== 'manual' && template.videoSettings?.model === 'local-sample-renderer' && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/5 p-4 text-xs text-rose-200">Automated modes require the Gemini Omni video model. The local sample renderer cannot create campaign media automatically.</p>}
+      {schedule.enabled && activeMode.id !== 'manual' && (hybridImage ? imageSettings.model === 'local-sample-renderer' : template.videoSettings?.model === 'local-sample-renderer') && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/5 p-4 text-xs text-rose-200">Scheduled generation needs a connected AI image or video model. The local sample renderer cannot create campaign media automatically.</p>}
     </main>
   );
 }

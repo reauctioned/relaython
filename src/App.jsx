@@ -22,6 +22,7 @@ import {
   Settings,
   ScrollText,
   ImagePlus,
+  MessageCircleReply,
   Pencil,
   Upload,
   ZoomIn,
@@ -32,13 +33,15 @@ import {
 } from 'lucide-react';
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
+import ImageWorkspace from './components/ImageWorkspace';
+import PostReplyWorkspace from './components/PostReplyWorkspace';
 import AIProviders from './components/AIProviders';
 import CampaignMediaReview from './components/CampaignMediaReview';
 import CampaignActivityLog from './components/CampaignActivityLog';
 import MetaConnections from './components/MetaConnections';
 import TrendRadar from './components/TrendRadar';
 import OperationalModes from './components/OperationalModes';
-import { processScheduledCampaign } from './lib/scheduledAutomation';
+import { processScheduledCampaign, processScheduledReplies } from './lib/scheduledAutomation';
 
 const TONES = [
   'Corporate Authoritative',
@@ -92,6 +95,7 @@ export default function App() {
   const [sortBy, setSortBy] = useState('date');
 
   const [templates, setTemplates] = useState(loadTemplates);
+  const [automationRuns, setAutomationRuns] = useState({});
   const automationTemplatesRef = useRef(templates);
   const automationLocksRef = useRef(new Set());
   automationTemplatesRef.current = templates;
@@ -118,14 +122,30 @@ export default function App() {
     const runScheduledCampaigns = async () => {
       if (stopped) return;
       for (const template of automationTemplatesRef.current) {
-        if (!template.automationSchedule?.enabled || automationLocksRef.current.has(template.id)) continue;
+        const hasDueReplies = template.engagementQueue?.some((item) => item.status === 'scheduled' && new Date(item.scheduledAt).getTime() <= Date.now());
+        if ((!template.automationSchedule?.enabled && !hasDueReplies) || automationLocksRef.current.has(template.id)) continue;
         automationLocksRef.current.add(template.id);
         try {
-          const updates = await processScheduledCampaign(template);
+          if (template.automationSchedule?.enabled) {
+            const schedule = template.automationSchedule;
+            const slot = new Date(schedule.nextRunAt).getTime();
+            const now = Date.now();
+            const mode = template.automationMode || 'manual';
+            const pending = template.pendingScheduledPost;
+            const preparingHybrid = mode === 'hybrid' && pending?.scheduledFor !== schedule.nextRunAt && now >= slot - Math.max(2, Number(schedule.prepLeadHours) || 24) * 60 * 60 * 1000;
+            const publishingApproved = mode === 'hybrid' && pending?.scheduledFor === schedule.nextRunAt && pending.status === 'awaiting-approval' && template.publishReview?.status === 'approved' && now >= slot;
+            if ((mode === 'ai' && now >= slot) || (mode === 'manual' && now >= slot) || preparingHybrid || publishingApproved) {
+              setAutomationRuns((current) => ({ ...current, [template.id]: { phase: mode === 'manual' || publishingApproved ? 'publishing' : 'trends', startedAt: new Date().toISOString() } }));
+            }
+          }
+          const campaignUpdates = template.automationSchedule?.enabled ? await processScheduledCampaign(template, (progress) => setAutomationRuns((current) => ({ ...current, [template.id]: progress }))) : null;
+          const replyUpdates = await processScheduledReplies(template);
+          const updates = { ...(campaignUpdates || {}), ...(replyUpdates || {}) };
           if (updates && !stopped) setTemplates((current) => current.map((item) => item.id === template.id ? { ...item, ...updates } : item));
         } catch (error) {
           console.error(`Scheduled campaign ${template.code} could not run.`, error);
         } finally {
+          setAutomationRuns((current) => { const next = { ...current }; delete next[template.id]; return next; });
           automationLocksRef.current.delete(template.id);
         }
       }
@@ -267,6 +287,7 @@ export default function App() {
     if (sortBy === 'name') return a.title.localeCompare(b.title);
     return a.createdAt - b.createdAt;
   });
+  const templateCardSize = viewSize === 'small' ? 'w-40 h-64' : 'w-56 h-88';
 
   return (
     <div className="min-h-screen bg-[#1F1F1F] text-[#FCFDFB] flex flex-col">
@@ -395,6 +416,8 @@ export default function App() {
                       items: [
                         { id: 'ideas', label: 'Idea Board', icon: Sparkles },
                         { id: 'video', label: 'Create Video', icon: Film },
+                        { id: 'image', label: 'Create Image', icon: ImagePlus },
+                        { id: 'post-reply', label: 'Post / Reply', icon: MessageCircleReply },
                         { id: 'preview', label: 'Media Preview', icon: Film },
                       ],
                     },
@@ -575,31 +598,38 @@ export default function App() {
               <h2 className="text-xs font-semibold text-white/80">My Templates</h2>
 
               <div className="flex flex-wrap gap-4">
-                {sortedTemplates.map((tpl) => (
-                  <div
+                {sortedTemplates.map((tpl) => {
+                  const tags = (tpl.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean);
+                  const visibleTags = tags.slice(0, viewSize === 'small' ? 2 : tags.length);
+                  const modeLabel = ({ manual: 'Manual', hybrid: 'Hybrid', ai: 'AI' })[tpl.automationMode] || 'Manual';
+                  return <div
                     key={tpl.id}
                     onClick={() => {
                       setSelectedTemplateId(tpl.id);
                       setWorkspaceTab('general');
                     }}
-                    className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-between shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${
-                      viewSize === 'small' ? 'w-36 h-44' : 'w-48 h-52'
-                    }`}
+                    className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center gap-1.5 shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${templateCardSize}`}
                   >
                     <div
-                      className={`relative w-full rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${
-                        'aspect-square text-sm'
-                      }`}
+                      className={`relative shrink-0 rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${viewSize === 'small' ? 'aspect-square w-full text-sm' : 'aspect-square w-40 max-w-full text-base'}`}
                     >
                       {tpl.coverImage && <img src={tpl.coverImage} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: `${tpl.coverPosition?.x ?? 50}% ${tpl.coverPosition?.y ?? 50}%`, transform: `scale(${tpl.coverZoom || 1})` }} />}
                       {!tpl.coverImage && tpl.code}
                       {tpl.coverImage && <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 pb-2 pt-6 text-left text-[10px] font-semibold text-white">{tpl.code}</span>}
                     </div>
-                    <span className="text-xs font-semibold text-[#101719] truncate w-full text-center pt-2">
+                    <span className="w-full truncate text-center text-xs font-semibold text-[#101719]">
                       {tpl.title}
                     </span>
-                  </div>
-                ))}
+                    {viewSize === 'large' && tpl.tone && <span className="max-w-full truncate rounded-full bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{tpl.tone}</span>}
+                    <div className="flex w-full flex-wrap justify-center gap-1">
+                      {visibleTags.map((tag) => <span key={tag} className="max-w-full truncate rounded-full border border-black/10 bg-black/[0.03] px-1.5 py-0.5 text-[9px] text-[#101719]/70">{tag}</span>)}
+                      {!tags.length && <span className="text-[9px] text-[#101719]/40">No tags</span>}
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#224b55]/20 bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{modeLabel} mode</span>
+                    {viewSize === 'large' && tpl.description && <p className="line-clamp-2 w-full text-center text-[10px] leading-relaxed text-[#101719]/55">{tpl.description}</p>}
+                    {viewSize === 'large' && tpl.automationSchedule?.enabled && <span className="text-[9px] font-medium text-[#224b55]/75">{Number(tpl.automationSchedule.postsPerWeek) || 1} posts / week</span>}
+                  </div>;
+                })}
 
                 {/* + Add Template Card */}
                 <div
@@ -609,9 +639,7 @@ export default function App() {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') handleOpenCreate();
                   }}
-                  className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#10B981] cursor-pointer select-none ${
-                    viewSize === 'small' ? 'w-36 h-40' : 'w-48 h-52'
-                  }`}
+                  className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#10B981] cursor-pointer select-none ${templateCardSize}`}
                 >
                   <Plus className="w-6 h-6 text-[#101719]" />
                   <span className="text-xs font-semibold text-[#101719]">Add Template</span>
@@ -756,15 +784,22 @@ export default function App() {
               </div>
             )}
 
-            {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onGoToVideo={() => setWorkspaceTab('video')} />}
+            {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onContinue={() => {
+              if (selectedTemplate.ideaBoard?.generationMode === 'image') {
+                updateSelectedTemplate({ imageSettings: { ...selectedTemplate.imageSettings, prompt: selectedTemplate.ideaBoard?.script || selectedTemplate.imageSettings?.prompt || '' } });
+                setWorkspaceTab('image');
+              } else setWorkspaceTab('video');
+            }} />}
 
             {workspaceTab === 'trends' && <TrendRadar template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenIdeas={() => setWorkspaceTab('ideas')} />}
 
-            {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} />}
+            {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} automationRun={automationRuns[selectedTemplate.id]} />}
 
             {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} onReviewToPreview={() => setWorkspaceTab('preview')} providerStatus={providerStatus} />}
+            {workspaceTab === 'image' && <ImageWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} providerStatus={providerStatus} onOpenPostReply={() => setWorkspaceTab('post-reply')} onReviewToPreview={() => setWorkspaceTab('preview')} />}
+            {workspaceTab === 'post-reply' && <PostReplyWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onConnect={() => setWorkspaceTab('oauth')} />}
 
-            {workspaceTab === 'preview' && <CampaignMediaReview template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToVideo={() => setWorkspaceTab('video')} onConnectSocials={() => setWorkspaceTab('oauth')} />}
+            {workspaceTab === 'preview' && <CampaignMediaReview template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToVideo={() => setWorkspaceTab('video')} onBackToImage={() => setWorkspaceTab('image')} onConnectSocials={() => setWorkspaceTab('oauth')} />}
 
             {workspaceTab === 'oauth' && <MetaConnections />}
 
@@ -805,7 +840,7 @@ export default function App() {
               </section>
             )}
 
-            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && workspaceTab !== 'trends' && workspaceTab !== 'modes' && (
+            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'image' && workspaceTab !== 'post-reply' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && workspaceTab !== 'trends' && workspaceTab !== 'modes' && (
               <div className="rounded-xl bg-[#FCFDFB] text-[#101719] p-8 shadow-lg space-y-2">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#10B981] font-bold">
                   <Sparkles className="w-4 h-4" />

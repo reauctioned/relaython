@@ -77,3 +77,4 @@ Re-optimizing dependencies because vite config has changed
 10:39:59 AM [vite] hmr update /src/components/OperationalModes.jsx, /src/index.css
 10:40:07 AM [vite] hmr update /src/components/OperationalModes.jsx, /src/index.css
 10:40:46 AM [vite] hmr update /src/App.jsx, /src/index.css
+10:50:48 AM [vite] hmr update /src/App.jsx, /src/index.css

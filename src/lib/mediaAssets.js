@@ -1,9 +1,12 @@
-const VIDEO_ASSET_DB = 'technergy.media.v1';
+const VIDEO_ASSET_DB = 'technergy.media.v2';
 
 function openVideoAssetStore() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(VIDEO_ASSET_DB, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('videos');
+    const request = indexedDB.open(VIDEO_ASSET_DB, 2);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('videos')) request.result.createObjectStore('videos');
+      if (!request.result.objectStoreNames.contains('images')) request.result.createObjectStore('images');
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -36,3 +39,20 @@ export async function readVideoAsset(id) {
     db.close();
   }
 }
+
+async function writeAsset(storeName, id, blob, mode = 'readonly') {
+  const db = await openVideoAssetStore();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeName, mode);
+      const store = transaction.objectStore(storeName);
+      const request = mode === 'readwrite' ? store.put(blob, id) : store.get(id);
+      request.onsuccess = () => resolve(mode === 'readwrite' ? true : (request.result || null));
+      request.onerror = () => reject(request.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally { db.close(); }
+}
+
+export const storeImageAsset = (id, blob) => writeAsset('images', id, blob, 'readwrite');
+export const readImageAsset = (id) => writeAsset('images', id, null, 'readonly');
