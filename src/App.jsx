@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
+import AIProviders from './components/AIProviders';
 
 const TONES = [
   'Corporate Authoritative',
@@ -85,6 +86,7 @@ export default function App() {
   const [sortBy, setSortBy] = useState('date');
 
   const [templates, setTemplates] = useState(loadTemplates);
+  const [providerStatus, setProviderStatus] = useState([]);
   const [team, setTeam] = useState(loadTeam);
   const [teamEmail, setTeamEmail] = useState('');
   const [teamRole, setTeamRole] = useState('Editor');
@@ -109,6 +111,16 @@ export default function App() {
       console.error('Unable to save team members locally.', error);
     }
   }, [team]);
+
+  useEffect(() => {
+    const loadProviderStatus = () => fetch('/api/providers', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((data) => { if (data?.providers) setProviderStatus(data.providers); }).catch(() => {});
+    loadProviderStatus();
+    const handleNavigation = (event) => navigateTo(event.detail);
+    const handleProviderStatus = (event) => setProviderStatus(event.detail || []);
+    window.addEventListener('technergy:navigate', handleNavigation);
+    window.addEventListener('technergy:provider-status', handleProviderStatus);
+    return () => { window.removeEventListener('technergy:navigate', handleNavigation); window.removeEventListener('technergy:provider-status', handleProviderStatus); };
+  }, []);
 
   // Selected template for the Workspace view (null = list view)
   const [selectedTemplateId, setSelectedTemplateId] = useState(null);
@@ -292,6 +304,7 @@ export default function App() {
                   { id: 'home', label: 'Home', icon: Home },
                   { id: 'templates', label: 'Templates', icon: Layers },
                   { id: 'logs', label: 'Logs', icon: ScrollText },
+                  { id: 'ai-providers', label: 'AI Providers', icon: KeyRound },
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = activeNav === item.id;
@@ -376,7 +389,9 @@ export default function App() {
 
         {/* Main Content */}
         {!selectedTemplate ? (
-          activeNav === 'home' ? (
+          activeNav === 'ai-providers' ? (
+          <AIProviders />
+          ) : activeNav === 'home' ? (
           <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-8">
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#224b55]">Technergy Engine</p>
@@ -689,7 +704,7 @@ export default function App() {
 
             {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onGoToVideo={() => setWorkspaceTab('video')} />}
 
-            {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} />}
+            {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} providerStatus={providerStatus} />}
 
             {workspaceTab === 'vault' && (
               <section className="space-y-6">

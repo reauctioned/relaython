@@ -136,9 +136,28 @@ function videoGenerationApi(apiKey) {
   }
 }
 
+function providerStatusApi(apiKey) {
+  return {
+    name: 'provider-status-api',
+    configureServer(server) {
+      server.middlewares.use('/api/providers', (request, response) => {
+        response.setHeader('Cache-Control', 'no-store')
+        response.setHeader('Content-Type', 'application/json')
+        if (request.method !== 'GET') {
+          response.statusCode = 405
+          response.end(JSON.stringify({ error: 'Method not allowed' }))
+          return
+        }
+        response.statusCode = 200
+        response.end(JSON.stringify({ providers: [{ id: 'google', name: 'Google Gemini', connected: Boolean(apiKey), models: apiKey ? ['gemini-3.5-flash', 'gemini-omni-1.2-flash'] : [] }] }))
+      })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY)],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY)],
   }
 })
