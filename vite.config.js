@@ -244,8 +244,9 @@ function metaSocialApi({ appId, appSecret, redirectUri }) {
             const pageId = url.searchParams.get('pageId') || ''
             const page = pages.get(pageId)
             if (!page) return sendJson(403, { error: 'Choose a Facebook Page connected to this workspace.' })
-            const mimeType = request.headers['content-type'] || ''
-            if (!mimeType.startsWith('video/')) return sendJson(400, { error: 'Upload a video file to publish.' })
+            const receivedMimeType = request.headers['content-type'] || ''
+            const mimeType = receivedMimeType.split(';', 1)[0].trim().toLowerCase()
+            if (!/^video\/[a-z0-9.+-]+$/.test(mimeType)) return sendJson(400, { error: 'Upload a video file with a valid video MIME type.' })
             const chunks = []
             let size = 0
             for await (const chunk of request) {
@@ -255,8 +256,9 @@ function metaSocialApi({ appId, appSecret, redirectUri }) {
             }
             const video = Buffer.concat(chunks)
             if (!video.length) return sendJson(400, { error: 'The video file is empty.' })
+            const extension = mimeType === 'video/webm' ? 'webm' : mimeType === 'video/quicktime' ? 'mov' : 'mp4'
             const uploadUrl = new URL(`https://graph.facebook.com/${graphVersion}/${appId}/uploads`)
-            uploadUrl.search = new URLSearchParams({ file_name: 'technergy-campaign.mp4', file_length: String(video.length), file_type: mimeType, access_token: userAccessToken, appsecret_proof: appSecretProof(userAccessToken) }).toString()
+            uploadUrl.search = new URLSearchParams({ file_name: `technergy-campaign.${extension}`, file_length: String(video.length), file_type: mimeType, access_token: userAccessToken, appsecret_proof: appSecretProof(userAccessToken) }).toString()
             const uploadInitResponse = await fetch(uploadUrl, { method: 'POST' })
             const uploadInit = await uploadInitResponse.json()
             if (!uploadInitResponse.ok || !uploadInit.id) throw new Error(uploadInit.error?.message || 'Could not start the Meta video upload.')
@@ -274,7 +276,15 @@ function metaSocialApi({ appId, appSecret, redirectUri }) {
             const publishResponse = await fetch(`https://graph-video.facebook.com/${graphVersion}/${pageId}/videos`, { method: 'POST', body: form })
             const published = await publishResponse.json()
             if (!publishResponse.ok || !published.id) throw new Error(published.error?.message || 'Meta could not publish the video.')
-            return sendJson(200, { id: published.id, pageId, pageName: page.name, publishedAt: new Date().toISOString() })
+            let permalinkUrl = ''
+            const permalinkRequest = new URL(`https://graph.facebook.com/${graphVersion}/${published.id}`)
+            permalinkRequest.search = new URLSearchParams({ fields: 'permalink_url', access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) }).toString()
+            try {
+              const permalinkResponse = await fetch(permalinkRequest)
+              const permalink = await permalinkResponse.json()
+              if (permalinkResponse.ok && typeof permalink.permalink_url === 'string' && new URL(permalink.permalink_url).hostname.endsWith('facebook.com')) permalinkUrl = permalink.permalink_url
+            } catch { /* The post succeeded; a missing permalink must not mark publishing as failed. */ }
+            return sendJson(200, { id: published.id, pageId, pageName: page.name, permalinkUrl, publishedAt: new Date().toISOString() })
           }
           sendJson(404, { error: 'Unknown Meta API endpoint.' })
         } catch (error) {

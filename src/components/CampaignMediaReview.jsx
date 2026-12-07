@@ -51,15 +51,21 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo,
     setConfirmPublish(false);
     setPublishing(true);
     setPublishError('');
+    const startedAt = new Date().toISOString();
+    const selectedPage = metaPages.find((page) => page.id === pageId);
     try {
       const media = await fetch(videoUrl).then((response) => response.blob());
       const params = new URLSearchParams({ pageId, caption, title: template.title });
       const response = await fetch(`/api/meta/publish-video?${params}`, { method: 'POST', headers: { 'Content-Type': media.type || 'video/mp4' }, body: media });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Facebook publishing failed.');
-      onUpdate({ publishResult: { status: 'published', postId: result.id, pageId: result.pageId, pageName: result.pageName, publishedAt: result.publishedAt } });
+      const event = { id: `publish-${Date.now()}`, status: 'published', postId: result.id, pageId: result.pageId, pageName: result.pageName, permalinkUrl: result.permalinkUrl || '', publishedAt: result.publishedAt || new Date().toISOString(), attemptedAt: startedAt };
+      onUpdate({ publishResult: event, publishEvents: [...(template.publishEvents || []), event].slice(-100) });
     } catch (error) {
-      setPublishError(error.message || 'Facebook publishing failed.');
+      const message = error.message || 'Facebook publishing failed.';
+      setPublishError(message);
+      const event = { id: `publish-${Date.now()}`, status: 'failed', pageId, pageName: selectedPage?.name || 'Facebook Page', attemptedAt: startedAt, error: message };
+      onUpdate({ publishResult: event, publishEvents: [...(template.publishEvents || []), event].slice(-100) });
     } finally {
       setPublishing(false);
     }
