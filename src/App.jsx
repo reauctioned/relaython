@@ -34,6 +34,8 @@ import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
 import AIProviders from './components/AIProviders';
 import CampaignMediaReview from './components/CampaignMediaReview';
+import CampaignActivityLog from './components/CampaignActivityLog';
+import MetaConnections from './components/MetaConnections';
 
 const TONES = [
   'Corporate Authoritative',
@@ -476,10 +478,7 @@ export default function App() {
             <p className="text-xs text-white/40">Team information is currently saved in this browser for the prototype. Invitations and account authentication will be connected with the backend.</p>
           </main>
           ) : activeNav === 'logs' ? (
-          <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-7">
-            <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#224b55]">Activity history</p><h1 className="mt-1 text-2xl font-bold">Publishing logs</h1><p className="mt-2 max-w-2xl text-sm text-white/60">A searchable record of content created, approved, scheduled, and published through this workspace.</p></div>
-            <section className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center"><ScrollText className="mb-4 h-8 w-8 text-[#224b55]" /><span className="rounded-full border border-[#ffd34d]/30 bg-[#ffd34d]/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#ffd34d]">Coming in the automation pipeline</span><h2 className="mt-4 text-lg font-semibold">Publishing activity will appear here</h2><p className="mt-2 max-w-lg text-xs leading-relaxed text-white/50">This log viewer will capture campaign, template, channel, publish time, status, and any platform response once generation and publishing are connected.</p></section>
-          </main>
+          <CampaignActivityLog templates={templates} />
           ) : (
           <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -733,7 +732,9 @@ export default function App() {
 
             {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} onReviewToPreview={() => setWorkspaceTab('preview')} providerStatus={providerStatus} />}
 
-            {workspaceTab === 'preview' && <CampaignMediaReview template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToVideo={() => setWorkspaceTab('video')} />}
+            {workspaceTab === 'preview' && <CampaignMediaReview template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToVideo={() => setWorkspaceTab('video')} onConnectSocials={() => setWorkspaceTab('oauth')} />}
+
+            {workspaceTab === 'oauth' && <MetaConnections />}
 
             {workspaceTab === 'vault' && (
               <section className="space-y-6">
@@ -772,7 +773,7 @@ export default function App() {
               </section>
             )}
 
-            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'preview' && (
+            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && (
               <div className="rounded-xl bg-[#FCFDFB] text-[#101719] p-8 shadow-lg space-y-2">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#10B981] font-bold">
                   <Sparkles className="w-4 h-4" />

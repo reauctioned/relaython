@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
+import { createHmac, randomBytes } from 'node:crypto'
 
 function ideaBoardApi(apiKey) {
   return {
@@ -155,9 +156,144 @@ function providerStatusApi(apiKey) {
   }
 }
 
+function metaSocialApi({ appId, appSecret, redirectUri }) {
+  const graphVersion = 'v27.0'
+  const oauthStates = new Map()
+  const pages = new Map()
+  let userAccessToken = ''
+  let oauthConnected = false
+  let connectionIssue = ''
+  const configured = Boolean(appId && appSecret && redirectUri)
+  const appSecretProof = (token) => createHmac('sha256', appSecret).update(token).digest('hex')
+
+  return {
+    name: 'meta-social-api',
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        if (!request.url?.startsWith('/api/meta/')) return next()
+        response.setHeader('Cache-Control', 'no-store')
+        response.setHeader('X-Content-Type-Options', 'nosniff')
+        const sendJson = (status, data) => {
+          response.statusCode = status
+          response.setHeader('Content-Type', 'application/json')
+          response.end(JSON.stringify(data))
+        }
+        const redirect = (url) => {
+          response.statusCode = 302
+          response.setHeader('Location', url)
+          response.end()
+        }
+        try {
+          const url = new URL(request.url, 'http://localhost')
+          if (url.pathname === '/api/meta/status' && request.method === 'GET') {
+            sendJson(200, { configured, connected: oauthConnected, hasPages: pages.size > 0, connectionIssue, pages: [...pages.values()].map(({ id, name, picture }) => ({ id, name, picture })) })
+            return
+          }
+          if (url.pathname === '/api/meta/connect' && request.method === 'GET') {
+            if (!configured) return sendJson(503, { error: 'Add META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI to .env.local, then restart Vite.' })
+            const state = randomBytes(24).toString('hex')
+            oauthStates.set(state, Date.now())
+            const authorize = new URL(`https://www.facebook.com/${graphVersion}/dialog/oauth`)
+            authorize.search = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, state, response_type: 'code', scope: 'pages_show_list,pages_read_engagement,pages_manage_posts' }).toString()
+            redirect(authorize.toString())
+            return
+          }
+          if (url.pathname === '/api/meta/callback' && request.method === 'GET') {
+            if (url.searchParams.has('error')) {
+              connectionIssue = 'Meta sign-in was canceled or denied. Review the requested permissions and try again.'
+              return redirect('/?meta=denied')
+            }
+            const state = url.searchParams.get('state') || ''
+            const issuedAt = oauthStates.get(state)
+            oauthStates.delete(state)
+            if (!issuedAt || Date.now() - issuedAt > 10 * 60 * 1000) return redirect('/?meta=invalid-state')
+            const code = url.searchParams.get('code')
+            if (!code || !configured) return redirect('/?meta=connect-failed')
+            const tokenUrl = new URL(`https://graph.facebook.com/${graphVersion}/oauth/access_token`)
+            tokenUrl.search = new URLSearchParams({ client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code }).toString()
+            const shortTokenResponse = await fetch(tokenUrl)
+            const shortToken = await shortTokenResponse.json()
+            if (!shortTokenResponse.ok || !shortToken.access_token) throw new Error(shortToken.error?.message || 'Meta could not complete sign-in.')
+            const longTokenUrl = new URL(`https://graph.facebook.com/${graphVersion}/oauth/access_token`)
+            longTokenUrl.search = new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: appId, client_secret: appSecret, fb_exchange_token: shortToken.access_token }).toString()
+            const longTokenResponse = await fetch(longTokenUrl)
+            const longToken = await longTokenResponse.json()
+            userAccessToken = longToken.access_token || shortToken.access_token
+            oauthConnected = true
+            const accountsUrl = new URL(`https://graph.facebook.com/${graphVersion}/me/accounts`)
+            accountsUrl.search = new URLSearchParams({ fields: 'id,name,picture{url},access_token,tasks', access_token: userAccessToken, appsecret_proof: appSecretProof(userAccessToken) }).toString()
+            const accountsResponse = await fetch(accountsUrl)
+            const accounts = await accountsResponse.json()
+            if (!accountsResponse.ok) throw new Error(accounts.error?.message || 'Could not load managed Facebook Pages.')
+            pages.clear()
+            for (const page of accounts.data || []) {
+              if (page.id && page.access_token) pages.set(page.id, { id: page.id, name: page.name || 'Facebook Page', picture: page.picture?.data?.url || '', accessToken: page.access_token, tasks: page.tasks || [] })
+            }
+            connectionIssue = pages.size ? '' : 'Meta approved sign-in, but no manageable Facebook Pages were returned. Check that this Facebook account has a Page role and grant the app pages_show_list and pages_read_engagement.'
+            return redirect(pages.size ? '/?meta=connected' : '/?meta=no-pages')
+          }
+          if (url.pathname === '/api/meta/disconnect' && request.method === 'POST') {
+            pages.clear()
+            userAccessToken = ''
+            oauthConnected = false
+            connectionIssue = ''
+            return sendJson(200, { connected: false })
+          }
+          if (url.pathname === '/api/meta/publish-video' && request.method === 'POST') {
+            if (!configured || !userAccessToken) return sendJson(401, { error: 'Connect a Facebook Page before publishing.' })
+            const pageId = url.searchParams.get('pageId') || ''
+            const page = pages.get(pageId)
+            if (!page) return sendJson(403, { error: 'Choose a Facebook Page connected to this workspace.' })
+            const mimeType = request.headers['content-type'] || ''
+            if (!mimeType.startsWith('video/')) return sendJson(400, { error: 'Upload a video file to publish.' })
+            const chunks = []
+            let size = 0
+            for await (const chunk of request) {
+              size += chunk.length
+              if (size > 200 * 1024 * 1024) return sendJson(413, { error: 'Videos must be 200 MB or smaller in this prototype.' })
+              chunks.push(chunk)
+            }
+            const video = Buffer.concat(chunks)
+            if (!video.length) return sendJson(400, { error: 'The video file is empty.' })
+            const uploadUrl = new URL(`https://graph.facebook.com/${graphVersion}/${appId}/uploads`)
+            uploadUrl.search = new URLSearchParams({ file_name: 'technergy-campaign.mp4', file_length: String(video.length), file_type: mimeType, access_token: userAccessToken, appsecret_proof: appSecretProof(userAccessToken) }).toString()
+            const uploadInitResponse = await fetch(uploadUrl, { method: 'POST' })
+            const uploadInit = await uploadInitResponse.json()
+            if (!uploadInitResponse.ok || !uploadInit.id) throw new Error(uploadInit.error?.message || 'Could not start the Meta video upload.')
+            const uploadResponse = await fetch(`https://graph.facebook.com/${graphVersion}/${uploadInit.id}`, {
+              method: 'POST', headers: { Authorization: `OAuth ${userAccessToken}`, 'file_offset': '0', 'Content-Type': 'application/octet-stream', 'appsecret_proof': appSecretProof(userAccessToken) }, body: video,
+            })
+            const uploaded = await uploadResponse.json()
+            if (!uploadResponse.ok || !uploaded.h) throw new Error(uploaded.error?.message || 'Meta could not receive the video file.')
+            const form = new FormData()
+            form.set('access_token', page.accessToken)
+            form.set('appsecret_proof', appSecretProof(page.accessToken))
+            form.set('title', url.searchParams.get('title') || 'Technergy campaign')
+            form.set('description', url.searchParams.get('caption') || '')
+            form.set('fbuploader_video_file_chunk', uploaded.h)
+            const publishResponse = await fetch(`https://graph-video.facebook.com/${graphVersion}/${pageId}/videos`, { method: 'POST', body: form })
+            const published = await publishResponse.json()
+            if (!publishResponse.ok || !published.id) throw new Error(published.error?.message || 'Meta could not publish the video.')
+            return sendJson(200, { id: published.id, pageId, pageName: page.name, publishedAt: new Date().toISOString() })
+          }
+          sendJson(404, { error: 'Unknown Meta API endpoint.' })
+        } catch (error) {
+          if (!response.headersSent) {
+            if (request.url?.startsWith('/api/meta/callback')) {
+              connectionIssue = error.message || 'Meta could not finish connecting. Check the app permissions and try again.'
+              return redirect('/?meta=connect-failed')
+            }
+            sendJson(500, { error: error.message || 'Meta request failed.' })
+          }
+        }
+      })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY)],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI })],
   }
 })

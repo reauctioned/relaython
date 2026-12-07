@@ -9,10 +9,15 @@ const CHANNEL_NAMES = {
   'youtube-shorts': 'YouTube Shorts',
 };
 
-export default function CampaignMediaReview({ template, onUpdate, onBackToVideo }) {
+export default function CampaignMediaReview({ template, onUpdate, onBackToVideo, onConnectSocials }) {
   const [videoUrl, setVideoUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [storageError, setStorageError] = useState('');
+  const [metaPages, setMetaPages] = useState([]);
+  const [pageId, setPageId] = useState(template.publishPageId || '');
+  const [confirmPublish, setConfirmPublish] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState('');
   const videoJob = template.videoJob;
 
   useEffect(() => {
@@ -29,9 +34,36 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo 
     return () => { cancelled = true; };
   }, [videoJob?.assetId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/meta/status', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((result) => {
+      if (cancelled || !result) return;
+      setMetaPages(result.pages || []);
+      setPageId((current) => result.pages?.some((page) => page.id === current) ? current : (result.pages?.[0]?.id || ''));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
 
   const approve = () => onUpdate({ publishReview: { status: 'approved', approvedAt: new Date().toISOString(), channels: videoJob?.channels || [] } });
+  const publishToFacebook = async () => {
+    setConfirmPublish(false);
+    setPublishing(true);
+    setPublishError('');
+    try {
+      const media = await fetch(videoUrl).then((response) => response.blob());
+      const params = new URLSearchParams({ pageId, caption, title: template.title });
+      const response = await fetch(`/api/meta/publish-video?${params}`, { method: 'POST', headers: { 'Content-Type': media.type || 'video/mp4' }, body: media });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Facebook publishing failed.');
+      onUpdate({ publishResult: { status: 'published', postId: result.id, pageId: result.pageId, pageName: result.pageName, publishedAt: result.publishedAt } });
+    } catch (error) {
+      setPublishError(error.message || 'Facebook publishing failed.');
+    } finally {
+      setPublishing(false);
+    }
+  };
   const caption = template.postCaption || '';
   const channelNames = (videoJob?.channels || []).map((channel) => CHANNEL_NAMES[channel] || channel);
 
@@ -48,10 +80,17 @@ export default function CampaignMediaReview({ template, onUpdate, onBackToVideo 
         <aside className="space-y-5"><section className="space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-5 shadow-lg"><div><h2 className="text-sm font-semibold">Post details</h2><p className="mt-1 text-xs text-white/45">Edit the caption and confirm the intended channels before approval.</p></div>
           <label className="block text-xs text-white/65">Caption<textarea rows={8} maxLength={2200} value={caption} onChange={(event) => onUpdate({ postCaption: event.target.value, publishReview: { status: 'needs-review' } })} placeholder="Write a post caption for this campaign…" className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm leading-relaxed text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /></label><p className="text-right text-[10px] text-white/35">{caption.length}/2200 characters</p>
           <div><h3 className="text-xs font-semibold text-white/75">Selected destinations</h3><div className="mt-2 flex flex-wrap gap-2">{channelNames.length ? channelNames.map((name) => <span key={name} className="rounded-full border border-white/10 bg-[#1F1F1F] px-2.5 py-1 text-[10px] text-white/60">{name}</span>) : <span className="text-xs text-white/40">No destinations selected</span>}</div></div>
-          {template.publishReview?.status === 'approved' ? <div className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-200"><Check className="h-4 w-4" />Approved for the next publishing step</div> : <button onClick={approve} disabled={!caption.trim() || !videoUrl || !channelNames.length} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 py-3 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"><Check className="h-4 w-4" />Approve for publishing</button>}
-          <p className="text-[10px] leading-relaxed text-white/35">Approval records your review only. This prototype does not publish to social accounts yet.</p>
+          {metaPages.length > 0 && <label className="block text-xs text-white/65">Facebook Page<select value={pageId} onChange={(event) => { setPageId(event.target.value); onUpdate({ publishPageId: event.target.value }); }} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white focus:border-[#10B981] focus:outline-none">{metaPages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select></label>}
+          {!metaPages.length && <button type="button" onClick={onConnectSocials} className="w-full rounded-lg border border-white/10 px-3 py-2.5 text-xs font-semibold text-white/70 hover:bg-white/5">Connect a Facebook Page in Social Accounts</button>}
+          {template.publishResult?.status === 'published' ? <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-200"><div className="flex items-center gap-2"><Check className="h-4 w-4" />Published to {template.publishResult.pageName}</div><p className="mt-1 text-[10px] text-emerald-100/60">Post ID: {template.publishResult.postId}</p></div> : <>
+            {template.publishReview?.status === 'approved' ? <div className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-emerald-200"><Check className="h-4 w-4" />Approved for publishing</div> : <button onClick={approve} disabled={!caption.trim() || !videoUrl || !channelNames.length} className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#10B981] px-4 py-3 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"><Check className="h-4 w-4" />Approve for publishing</button>}
+            {template.publishReview?.status === 'approved' && <button onClick={() => { setPublishError(''); setConfirmPublish(true); }} disabled={!metaPages.length || !pageId || publishing} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-3 text-xs font-bold text-emerald-100 hover:bg-[#10B981]/15 disabled:cursor-not-allowed disabled:opacity-40">{publishing ? <><LoaderCircle className="h-4 w-4 animate-spin" />Publishing…</> : 'Publish to Facebook Page'}</button>}
+          </>}
+          {publishError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-xs text-rose-200">{publishError}</p>}
+          <p className="text-[10px] leading-relaxed text-white/35">Publishing sends this video and caption to Meta and makes it public on the selected Facebook Page. Review the final confirmation before continuing.</p>
         </section></aside>
       </div> : <div className="rounded-2xl border border-dashed border-white/15 bg-[#262626] p-10 text-center"><Film className="mx-auto h-8 w-8 text-white/25" /><h2 className="mt-4 text-sm font-semibold">No generated video to review</h2><p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-white/45">Create a clip first. Once it is saved, it will appear here with its selected destinations.</p><button onClick={onBackToVideo} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-4 py-2.5 text-xs font-bold text-[#101719] hover:bg-emerald-400"><Film className="h-3.5 w-3.5" />Open Create Video</button></div>}
+      {confirmPublish && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-publish-title"><section className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-6 shadow-2xl"><div><h2 id="confirm-publish-title" className="text-lg font-bold">Publish this video?</h2><p className="mt-2 text-sm leading-relaxed text-white/60">This will upload the generated video and caption to <strong className="text-white">{metaPages.find((page) => page.id === pageId)?.name || 'the selected Facebook Page'}</strong>. The post will be public and cannot be recalled by this app.</p></div><div className="max-h-32 overflow-auto rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-xs text-white/55">{caption}</div><div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button onClick={() => setConfirmPublish(false)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button onClick={publishToFacebook} className="rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400">Confirm and publish</button></div></section></div>}
     </section>
   );
 }
