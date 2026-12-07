@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Check, Download, Image as ImageIcon, LoaderCircle, Sparkles } from 'lucide-react';
 import { readImageAsset, storeImageAsset } from '../lib/mediaAssets';
+import { createLocalSample, convertToPng } from '../lib/localImageSample';
+import { loadTemplateBrandInputs } from '../lib/brandAssets';
 
 const IMAGE_RATES = { '512px': 0.045, '1K': 0.067, '2K': 0.101 };
 const RATIOS = [
@@ -11,49 +13,6 @@ const RATIOS = [
   ['4:3', 'Classic landscape'],
   ['3:2', 'Photo landscape'],
 ];
-
-function createLocalSample({ title, prompt, aspectRatio, style, colors }) {
-  const [ratioWidth, ratioHeight] = aspectRatio.split(':').map(Number);
-  const width = 1024;
-  const height = Math.round(width * ratioHeight / ratioWidth);
-  const escape = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[char]));
-  const palette = String(colors || '').match(/#[0-9a-f]{3,8}\b/gi) || [];
-  const primary = palette[0] || '#224b55';
-  const accent = palette.find((color) => color.toLowerCase() !== primary.toLowerCase()) || '#ffd34d';
-  const headline = escape(title || 'Campaign sample').slice(0, 36);
-  const description = escape(prompt.trim().split(/[.!?\n]/)[0].slice(0, 90) || 'A polished campaign visual');
-  const descriptionLineOne = description.slice(0, 48);
-  const descriptionLineTwo = description.slice(48, 96);
-  const safeStyle = escape(style || 'BRAND STYLE').slice(0, 45);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="${height}" viewBox="0 0 1024 ${height}"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${primary}"/><stop offset="1" stop-color="#151b1d"/></linearGradient><radialGradient id="glow"><stop stop-color="${accent}" stop-opacity=".8"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></radialGradient></defs><rect width="1024" height="${height}" fill="url(#bg)"/><circle cx="760" cy="${Math.round(height * .34)}" r="300" fill="url(#glow)" opacity=".48"/><circle cx="790" cy="${Math.round(height * .36)}" r="190" fill="none" stroke="white" stroke-opacity=".2" stroke-width="2"/><circle cx="790" cy="${Math.round(height * .36)}" r="145" fill="${accent}" fill-opacity=".16" stroke="white" stroke-opacity=".35" stroke-width="2"/><rect x="72" y="72" width="880" height="${height - 144}" rx="34" fill="none" stroke="white" stroke-opacity=".12" stroke-width="2"/><rect x="100" y="110" width="54" height="8" rx="4" fill="${accent}"/><text x="100" y="${Math.round(height * .60)}" fill="white" font-family="Arial,sans-serif" font-size="52" font-weight="700">${headline}</text><text x="100" y="${Math.round(height * .60) + 38}" fill="white" fill-opacity=".72" font-family="Arial,sans-serif" font-size="24">${descriptionLineOne}</text><text x="100" y="${Math.round(height * .60) + 72}" fill="white" fill-opacity=".72" font-family="Arial,sans-serif" font-size="24">${descriptionLineTwo}</text><text x="100" y="${height - 108}" fill="white" fill-opacity=".5" font-family="Arial,sans-serif" font-size="17" letter-spacing="4">LOCAL SAMPLE · ${safeStyle}</text><circle cx="908" cy="${height - 116}" r="22" fill="${accent}"/></svg>`;
-  return new Blob([svg], { type: 'image/svg+xml' });
-}
-
-async function convertToPng(svgBlob) {
-  let bitmap;
-  try {
-    bitmap = await createImageBitmap(svgBlob);
-  } catch {
-    const source = URL.createObjectURL(svgBlob);
-    try {
-      const image = await new Promise((resolve, reject) => {
-        const element = new Image();
-        element.onload = () => resolve(element);
-        element.onerror = () => reject(new Error('The local sample could not be decoded. Try a different aspect ratio.'));
-        element.src = source;
-      });
-      bitmap = image;
-    } finally { URL.revokeObjectURL(source); }
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('This browser could not create the local image preview.');
-  context.drawImage(bitmap, 0, 0);
-  bitmap.close?.();
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not prepare the sample image for publishing.')), 'image/png'));
-}
 
 export default function ImageWorkspace({ template, onUpdate, providerStatus = [], onOpenPostReply, onReviewToPreview }) {
   const settings = template.imageSettings || {};
@@ -80,6 +39,9 @@ export default function ImageWorkspace({ template, onUpdate, providerStatus = []
     `Brand voice: ${template.styleVault?.voice || template.tone || 'Clear and human.'}`,
     `Visual style: ${template.styleVault?.visualStyle || 'Refined, cohesive, contemporary campaign design.'}`,
     `Brand colors: ${template.styleVault?.colorCues || 'Use restrained charcoal, deep teal, and a small warm yellow accent.'}`,
+    Array.isArray(template.styleVault?.colorPalette) && template.styleVault.colorPalette.length ? `Brand palette: ${template.styleVault.colorPalette.map((color) => `${color.name} ${color.hex} (${color.role || 'brand color'})`).join(', ')}.` : '',
+    template.styleVault?.logoAssetId ? 'A brand logo image is attached. Preserve its exact mark, proportions, and colors.' : '',
+    template.styleVault?.referenceImageAssetId ? 'A sample campaign image is attached as a visual style reference. Match its visual language without copying its content.' : '',
     'Keep the main subject clear, avoid generic stock-photo composition, and do not invent logos or brand marks. Do not add readable text unless the user specifically asked for exact wording.',
   ].join('\n\n'), [prompt, template]);
 
@@ -100,14 +62,17 @@ export default function ImageWorkspace({ template, onUpdate, providerStatus = []
     onUpdate({ imageSettings: { prompt, aspectRatio, resolution, maxSpendUsd, model: imageModel }, imageJob: { status: 'generating', createdAt: new Date().toISOString(), model: imageModel, aspectRatio, resolution, estimatedCostUsd: estimatedCost }, publishReview: { status: 'needs-review' }, publishResult: null });
     try {
       let blob; let result;
+      const brandAssets = await loadTemplateBrandInputs(template);
       if (localSample) {
         await new Promise((resolve) => setTimeout(resolve, 250));
-        blob = await convertToPng(createLocalSample({ title: template.title, prompt, aspectRatio, style: template.styleVault?.visualStyle, colors: template.styleVault?.colorCues }));
+        const logo = brandAssets.find((asset) => asset.role === 'logo');
+        const logoDataUrl = logo ? `data:${logo.mimeType};base64,${logo.data}` : '';
+        blob = await convertToPng(createLocalSample({ title: template.title, prompt, aspectRatio, style: template.styleVault?.visualStyle, colors: template.styleVault?.colorCues, logoDataUrl }));
         result = { model: 'local-sample-renderer', estimatedCostUsd: 0 };
       } else {
         const response = await fetch('/api/generate-image', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: promptText, aspectRatio, resolution, maxSpendUsd }),
+          body: JSON.stringify({ prompt: promptText, aspectRatio, resolution, maxSpendUsd, brandAssets }),
         });
         result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Image generation failed.');

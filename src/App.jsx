@@ -41,6 +41,7 @@ import CampaignActivityLog from './components/CampaignActivityLog';
 import MetaConnections from './components/MetaConnections';
 import TrendRadar from './components/TrendRadar';
 import OperationalModes from './components/OperationalModes';
+import StyleVaultAssets from './components/StyleVaultAssets';
 import { processScheduledCampaign, processScheduledReplies } from './lib/scheduledAutomation';
 
 const TONES = [
@@ -825,6 +826,7 @@ export default function App() {
                   </div>
                   <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-5">
                     <h3 className="text-sm font-semibold">Visual direction</h3>
+                    <StyleVaultAssets key={selectedTemplate.id} template={selectedTemplate} onUpdate={updateSelectedTemplate} />
                     <label className="block text-xs text-white/70">Visual style notes
                       <textarea rows={4} value={selectedTemplate.styleVault?.visualStyle || ''} onChange={(e) => updateSelectedTemplate({ styleVault: { ...selectedTemplate.styleVault, visualStyle: e.target.value } })} placeholder="Describe the composition, pacing, lighting, typography, and overall feel." className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
                     </label>
@@ -836,7 +838,7 @@ export default function App() {
                     </label>
                   </div>
                 </div>
-                <p className="text-xs text-white/40">Saved automatically in this browser with this template. These notes guide future generation; provider integration comes later.</p>
+                <p className="text-xs text-white/40">Saved automatically in this browser with this template. Visual notes and optional brand images guide image and video generation.</p>
               </section>
             )}
 

@@ -2,6 +2,18 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createHmac, randomBytes } from 'node:crypto'
 
+function makeGeminiVisualInput(prompt, brandAssets = []) {
+  const input = [{ type: 'text', text: `${String(prompt || '').trim()}\n\nBrand asset rules: If an attached image is labeled as a logo, use it as the exact brand mark and keep its shape and colors intact. If an image is labeled as a visual reference, use it only as guidance for composition, palette, lighting, and overall style. Do not copy unrelated text or marks from reference images.` }]
+  for (const asset of (Array.isArray(brandAssets) ? brandAssets : []).slice(0, 2)) {
+    const mimeType = asset?.mimeType
+    const data = asset?.data
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(mimeType) || typeof data !== 'string' || data.length > 2_800_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) continue
+    const role = asset.role === 'logo' ? 'brand logo' : 'visual reference image'
+    input.push({ type: 'text', text: `Attached ${role}:` }, { type: 'image', data, mime_type: mimeType })
+  }
+  return input
+}
+
 function ideaBoardApi(apiKey) {
   return {
     name: 'idea-board-api',
@@ -117,6 +129,45 @@ function replyAssistantApi(apiKey) {
   }
 }
 
+function brandPaletteApi(apiKey) {
+  return {
+    name: 'brand-palette-api',
+    configureServer(server) {
+      server.middlewares.use('/api/brand-palette', async (request, response) => {
+        response.setHeader('Content-Type', 'application/json')
+        if (request.method !== 'POST') { response.statusCode = 405; return response.end(JSON.stringify({ error: 'Method not allowed.' })) }
+        if (!apiKey) { response.statusCode = 503; return response.end(JSON.stringify({ error: 'Add GEMINI_API_KEY to .env.local to request an AI palette suggestion.' })) }
+        try {
+          let rawBody = ''
+          for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 4_000_000) throw new Error('The palette reference image is too large.') }
+          const { idea = '', referenceImage } = JSON.parse(rawBody || '{}')
+          if (!String(idea).trim() && !referenceImage?.data) { response.statusCode = 400; throw new Error('Add a short brand idea or a sample image.') }
+          const parts = [{ text: `Suggest a practical visual brand palette for a social content template. Use the optional brand idea and image reference as design cues. Return JSON only with this shape: {"palette":[{"name":"...","hex":"#RRGGBB","role":"Primary|Secondary|Accent|Background|Text"}],"visualStyle":"one concise sentence"}. Include 4 or 5 distinct colors with valid six-digit hex values. Preserve recognizable colors from a provided logo or image instead of inventing a conflicting palette. Brand idea: ${String(idea).slice(0, 500) || 'Infer from the attached image.'}` }]
+          if (referenceImage?.data) {
+            if (!['image/png', 'image/jpeg', 'image/webp'].includes(referenceImage.mimeType) || referenceImage.data.length > 2_800_000) { response.statusCode = 400; throw new Error('Use a PNG, JPG, or WEBP sample image under 2 MB.') }
+            parts.push({ inline_data: { mime_type: referenceImage.mimeType, data: referenceImage.data } })
+          }
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json' } }),
+          })
+          const payload = await upstream.json()
+          if (!upstream.ok) { response.statusCode = upstream.status; throw new Error(payload.error?.message || 'Gemini could not suggest a brand palette.') }
+          const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim()
+          const parsed = JSON.parse(text?.replace(/^```(?:json)?\s*|\s*```$/g, '') || '{}')
+          const palette = (Array.isArray(parsed.palette) ? parsed.palette : []).filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '') && typeof color.name === 'string').slice(0, 5).map((color) => ({ name: color.name.slice(0, 40), hex: color.hex.toUpperCase(), role: String(color.role || '').slice(0, 24) }))
+          if (palette.length < 3) throw new Error('The palette suggestion was incomplete. Try another description or sample image.')
+          response.statusCode = 200
+          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), model: 'gemini-3.5-flash' }))
+        } catch (error) {
+          if (response.statusCode < 400) response.statusCode = 500
+          response.end(JSON.stringify({ error: error.message || 'Palette suggestion failed.' }))
+        }
+      })
+    },
+  }
+}
+
 function imageGenerationApi(apiKey) {
   return {
     name: 'image-generation-api',
@@ -129,8 +180,8 @@ function imageGenerationApi(apiKey) {
         if (!apiKey) return sendJson(503, { error: 'Set GEMINI_API_KEY in .env.local and restart the dev server before generating images.' })
         try {
           let rawBody = ''
-          for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 20_000) throw new Error('Image prompt is too large.') }
-          const { prompt, aspectRatio = '1:1', resolution = '1K', maxSpendUsd = 0.15 } = JSON.parse(rawBody || '{}')
+          for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 8_000_000) throw new Error('Image prompt and brand references are too large.') }
+          const { prompt, aspectRatio = '1:1', resolution = '1K', maxSpendUsd = 0.15, brandAssets = [] } = JSON.parse(rawBody || '{}')
           const allowedRatios = new Set(['1:1', '4:5', '9:16', '16:9', '4:3', '3:2'])
           const imageCosts = { '512px': 0.045, '1K': 0.067, '2K': 0.101 }
           if (!prompt?.trim()) return sendJson(400, { error: 'Describe the image before generating it.' })
@@ -140,7 +191,7 @@ function imageGenerationApi(apiKey) {
           if (Number(maxSpendUsd) < estimatedCostUsd) return sendJson(402, { error: `The image estimate is $${estimatedCostUsd.toFixed(3)} and is above the per-image spending limit.` })
           const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey, 'Api-Revision': '2026-05-20' },
-            body: JSON.stringify({ model: 'gemini-3.1-flash-image', input: prompt.trim().slice(0, 6000), response_format: { type: 'image', aspect_ratio: aspectRatio, image_size: resolution } }),
+            body: JSON.stringify({ model: 'gemini-3.1-flash-image', input: makeGeminiVisualInput(prompt.trim().slice(0, 6000), brandAssets), response_format: { type: 'image', aspect_ratio: aspectRatio, image_size: resolution } }),
             signal: AbortSignal.timeout(120_000),
           })
           const payload = await upstream.json()
@@ -182,9 +233,9 @@ function videoGenerationApi(apiKey) {
           let rawBody = ''
           for await (const chunk of request) {
             rawBody += chunk
-            if (rawBody.length > 80_000) throw new Error('Video generation request is too large.')
+            if (rawBody.length > 8_000_000) throw new Error('Video prompt and brand references are too large.')
           }
-          const { prompt, duration, aspectRatio, resolution, maxSpendUsd } = JSON.parse(rawBody || '{}')
+          const { prompt, duration, aspectRatio, resolution, maxSpendUsd, brandAssets = [] } = JSON.parse(rawBody || '{}')
           const safeDuration = Number(duration)
           const rate = VIDEO_RATES_PER_SECOND[resolution]
           if (!prompt?.trim()) return json(400, { error: 'Generate or enter a script before creating a video.' })
@@ -200,7 +251,7 @@ function videoGenerationApi(apiKey) {
             signal: AbortSignal.timeout(5 * 60 * 1000),
             body: JSON.stringify({
               model: 'gemini-omni-1.2-flash',
-              input: prompt.trim(),
+              input: brandAssets.length ? makeGeminiVisualInput(prompt.trim(), brandAssets) : prompt.trim(),
               store: false,
               response_format: { type: 'video', delivery: 'inline', aspect_ratio: aspectRatio, duration: `${safeDuration}s`, resolution },
             }),
@@ -512,6 +563,6 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
   }
 })

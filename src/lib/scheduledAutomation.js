@@ -1,4 +1,6 @@
 import { readImageAsset, readVideoAsset, storeImageAsset, storeVideoAsset } from './mediaAssets';
+import { convertToPng, createLocalSample } from './localImageSample';
+import { loadTemplateBrandInputs } from './brandAssets';
 
 const RATES = { '360p': 0.023, '720p': 0.07, '1080p': 0.104 };
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -30,7 +32,7 @@ function reportProgress(onProgress, phase) {
 async function prepareCampaign(template, slotAt, onProgress) {
   const schedule = template.automationSchedule || {};
   const imageCampaign = template.automationMode === 'hybrid' && schedule.mediaType === 'image';
-  if (imageCampaign && (template.imageSettings?.model || 'gemini-3.1-flash-image') === 'local-sample-renderer') throw new Error('Hybrid image preparation requires Gemini 3.1 Flash Image. Choose the connected image model; the local sample renderer is for manual testing only.');
+  const localSampleImage = imageCampaign && template.imageSettings?.model === 'local-sample-renderer';
   if (!imageCampaign && template.videoSettings?.model === 'local-sample-renderer') throw new Error('Automated video campaigns require the connected Gemini Omni video model. The local sample renderer is for manual testing only.');
   reportProgress(onProgress, 'trends');
   const metaResponse = await fetch('/api/meta/status', { cache: 'no-store' });
@@ -38,6 +40,7 @@ async function prepareCampaign(template, slotAt, onProgress) {
   if (!meta.connected || !template.publishPageId || !meta.pages?.some((page) => page.id === template.publishPageId)) throw new Error('Connect Meta and select a Facebook Page before turning on automated campaign preparation.');
   const videoSettings = template.videoSettings || {};
   const imageSettings = template.imageSettings || {};
+  const brandAssets = await loadTemplateBrandInputs(template);
   const duration = Math.max(3, Math.min(15, Math.round(Number(videoSettings.duration) || 8)));
   const aspectRatio = imageCampaign
     ? (['1:1', '4:5', '9:16', '16:9', '4:3', '3:2'].includes(imageSettings.aspectRatio) ? imageSettings.aspectRatio : '1:1')
@@ -46,13 +49,13 @@ async function prepareCampaign(template, slotAt, onProgress) {
     ? (['512px', '1K', '2K'].includes(imageSettings.resolution) ? imageSettings.resolution : '1K')
     : (Object.hasOwn(RATES, videoSettings.resolution) ? videoSettings.resolution : '720p');
   const maxSpendUsd = imageCampaign ? Math.max(0, Number(imageSettings.maxSpendUsd) || 0.15) : Math.max(0, Number(videoSettings.maxSpendUsd) || 1.25);
-  const estimatedCostUsd = imageCampaign ? ({ '512px': 0.045, '1K': 0.067, '2K': 0.101 }[resolution]) : duration * RATES[resolution];
-  if (maxSpendUsd < estimatedCostUsd) throw new Error(`Per-${imageCampaign ? 'image' : 'video'} cap is below the estimated $${estimatedCostUsd.toFixed(3)} generation cost.`);
+  const estimatedCostUsd = localSampleImage ? 0 : imageCampaign ? ({ '512px': 0.045, '1K': 0.067, '2K': 0.101 }[resolution]) : duration * RATES[resolution];
+  if (!localSampleImage && maxSpendUsd < estimatedCostUsd) throw new Error(`Per-${imageCampaign ? 'image' : 'video'} cap is below the estimated $${estimatedCostUsd.toFixed(3)} generation cost.`);
   const weeklyCap = Number(schedule.weeklySpendCapUsd) || 0;
   const estimatedWeekly = estimatedCostUsd * (Number(schedule.postsPerWeek) || 1);
   const recentEvents = imageCampaign ? (template.imageEvents || []) : (template.videoEvents || []);
   const recentSpend = recentEvents.filter((event) => event.status === 'completed' && Date.now() - new Date(event.createdAt).getTime() < WEEK).reduce((sum, event) => sum + (Number(event.estimatedCostUsd) || 0), 0);
-  if (weeklyCap <= 0 || estimatedWeekly > weeklyCap || recentSpend + estimatedCostUsd > weeklyCap) throw new Error(`Weekly generation estimate is $${estimatedWeekly.toFixed(2)} with $${recentSpend.toFixed(2)} already used, above the configured $${weeklyCap.toFixed(2)} weekly cap.`);
+  if (!localSampleImage && (weeklyCap <= 0 || estimatedWeekly > weeklyCap || recentSpend + estimatedCostUsd > weeklyCap)) throw new Error(`Weekly generation estimate is $${estimatedWeekly.toFixed(2)} with $${recentSpend.toFixed(2)} already used, above the configured $${weeklyCap.toFixed(2)} weekly cap.`);
   const trendResponse = await fetch(`/api/trends?geo=${encodeURIComponent(schedule.region || 'NP')}`, { cache: 'no-store' });
   const trendData = await readJson(trendResponse);
   if (!trendResponse.ok) throw new Error(trendData.error || 'Could not collect current trend references.');
@@ -66,12 +69,18 @@ async function prepareCampaign(template, slotAt, onProgress) {
       ? 'Create a polished social image concept. Return a short concept title, a detailed ready-to-use image generation prompt, and a separate publish-ready social caption. Describe composition, subject, lighting, and mood; avoid long text rendered inside the image. Do not invent facts, trend statistics, or brand claims.'
       : 'Write a brand-safe 8-second social video script with a concise hook and a separate, publish-ready social caption. Do not invent facts, trend statistics, or brand claims.',
   ].join('\n');
-  const scriptResponse = await fetch('/api/idea-board', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: campaignContext, template: { ...template, trendKeywords }, history: [], maxOutputTokens: 900, generationMode: imageCampaign ? 'image' : 'video' }),
-  });
-  const scriptResult = await readJson(scriptResponse);
-  if (!scriptResponse.ok || !scriptResult.text) throw new Error(scriptResult.error || 'Could not prepare the scheduled campaign script.');
+  let scriptResult;
+  if (localSampleImage) {
+    const trendCue = trendKeywords[0] ? `Timely reference: ${trendKeywords[0]}.` : '';
+    scriptResult = { text: `Concept: ${template.title} campaign sample\nImage prompt: A clean social campaign visual about ${template.description || template.title}, with ${trendCue} a clear focal point, balanced composition, and the selected brand colors.\nCaption: A fresh idea from ${template.title}. ${trendCue} Explore more with us.`, model: 'local-sample-draft', usage: null };
+  } else {
+    const scriptResponse = await fetch('/api/idea-board', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: campaignContext, template: { ...template, trendKeywords }, history: [], maxOutputTokens: 900, generationMode: imageCampaign ? 'image' : 'video' }),
+    });
+    scriptResult = await readJson(scriptResponse);
+    if (!scriptResponse.ok || !scriptResult.text) throw new Error(scriptResult.error || 'Could not prepare the scheduled campaign script.');
+  }
 
   const createdAt = new Date().toISOString();
   let videoJob = null; let imageJob = null;
@@ -82,17 +91,31 @@ async function prepareCampaign(template, slotAt, onProgress) {
       trendKeywords.length ? `Relevant trend references: ${trendKeywords.join(', ')}.` : '',
       `Brand visual style: ${template.styleVault?.visualStyle || 'Polished, clear, brand-safe social creative.'}`,
       `Brand colors: ${template.styleVault?.colorCues || 'Use campaign template colors.'}`,
+      Array.isArray(template.styleVault?.colorPalette) && template.styleVault.colorPalette.length ? `Brand palette: ${template.styleVault.colorPalette.map((color) => `${color.name} ${color.hex} (${color.role || 'brand color'})`).join(', ')}.` : '',
+      template.styleVault?.logoAssetId ? 'An exact brand logo image is attached; preserve its shape and colors.' : '',
+      template.styleVault?.referenceImageAssetId ? 'A sample brand campaign image is attached as visual direction.' : '',
       'Create a single cohesive social campaign image. Do not invent logos or add readable text.',
     ].filter(Boolean).join('\n\n');
-    const imageResponse = await fetch('/api/generate-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: imagePrompt, aspectRatio, resolution, maxSpendUsd }) });
-    const imageResult = await readJson(imageResponse);
-    if (!imageResponse.ok || !imageResult.data) throw new Error(imageResult.error || 'Scheduled image generation failed.');
-    const bytes = Uint8Array.from(atob(imageResult.data), (character) => character.charCodeAt(0));
-    const blob = new Blob([bytes], { type: imageResult.mimeType || 'image/png' });
+    let blob; let imageModel = 'gemini-3.1-flash-image'; let imageCost = estimatedCostUsd;
+    if (localSampleImage) {
+      const logo = brandAssets.find((asset) => asset.role === 'logo');
+      const logoDataUrl = logo ? `data:${logo.mimeType};base64,${logo.data}` : '';
+      blob = await convertToPng(createLocalSample({ title: template.title, prompt: imagePrompt, aspectRatio, style: template.styleVault?.visualStyle, colors: template.styleVault?.colorCues, logoDataUrl }));
+      imageModel = 'local-sample-renderer';
+      imageCost = 0;
+    } else {
+      const imageResponse = await fetch('/api/generate-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: imagePrompt, aspectRatio, resolution, maxSpendUsd, brandAssets }) });
+      const imageResult = await readJson(imageResponse);
+      if (!imageResponse.ok || !imageResult.data) throw new Error(imageResult.error || 'Scheduled image generation failed.');
+      const bytes = Uint8Array.from(atob(imageResult.data), (character) => character.charCodeAt(0));
+      blob = new Blob([bytes], { type: imageResult.mimeType || 'image/png' });
+      imageModel = imageResult.model;
+      imageCost = imageResult.estimatedCostUsd ?? estimatedCostUsd;
+    }
     if (!blob.type.startsWith('image/')) throw new Error('The image provider returned an unsupported file.');
     const imageId = `image-${template.id}-${Date.now()}`;
     await storeImageAsset(imageId, blob);
-    imageJob = { id: imageId, status: 'completed', createdAt, model: imageResult.model, aspectRatio, resolution, estimatedCostUsd: imageResult.estimatedCostUsd ?? estimatedCostUsd, mimeType: blob.type, sizeBytes: blob.size, assetId: imageId, automated: true };
+    imageJob = { id: imageId, status: 'completed', createdAt, model: imageModel, aspectRatio, resolution, estimatedCostUsd: imageCost, mimeType: blob.type, sizeBytes: blob.size, assetId: imageId, automated: true, sampleOnly: localSampleImage };
   } else {
     reportProgress(onProgress, 'media');
     const visualPrompt = [
@@ -100,9 +123,12 @@ async function prepareCampaign(template, slotAt, onProgress) {
       trendKeywords.length ? `Relevant trend references: ${trendKeywords.join(', ')}.` : '',
       `Brand visual style: ${template.styleVault?.visualStyle || 'Polished, clear, brand-safe social creative.'}`,
       `Brand colors: ${template.styleVault?.colorCues || 'Use campaign template colors.'}`,
+      Array.isArray(template.styleVault?.colorPalette) && template.styleVault.colorPalette.length ? `Brand palette: ${template.styleVault.colorPalette.map((color) => `${color.name} ${color.hex} (${color.role || 'brand color'})`).join(', ')}.` : '',
+      template.styleVault?.logoAssetId ? 'An exact brand logo image is attached; preserve its shape and colors.' : '',
+      template.styleVault?.referenceImageAssetId ? 'A sample brand campaign image is attached as visual direction.' : '',
       'Create concise short-form visuals; do not render readable text into the frames.',
     ].filter(Boolean).join('\n\n');
-    const videoResponse = await fetch('/api/generate-video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: visualPrompt, duration, aspectRatio, resolution, maxSpendUsd }) });
+    const videoResponse = await fetch('/api/generate-video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: visualPrompt, duration, aspectRatio, resolution, maxSpendUsd, brandAssets }) });
     if (!videoResponse.ok) { const result = await readJson(videoResponse); throw new Error(result.error || 'Scheduled video generation failed.'); }
     const blob = await videoResponse.blob();
     if (!blob.type.startsWith('video/')) throw new Error('The video provider returned an unsupported file.');

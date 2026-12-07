@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Film, Instagram, Layers3, LoaderCircle, Music2, Play, Smartphone, Youtube } from 'lucide-react';
 import { readVideoAsset, storeVideoAsset } from '../lib/mediaAssets';
+import { loadTemplateBrandInputs } from '../lib/brandAssets';
 
 async function renderLocalSample({ title, script, prompt, style, duration, aspectRatio }) {
   const canvas = document.createElement('canvas');
@@ -160,12 +161,16 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onRe
       `Brand style: ${style.visualStyle || 'Use clean, polished social creative.'}`,
       `Brand voice: ${style.voice || 'Clear and human.'}`,
       `Brand colors: ${style.colorCues || 'Follow the selected template references.'}`,
+      Array.isArray(style.colorPalette) && style.colorPalette.length ? `Brand palette: ${style.colorPalette.map((color) => `${color.name} ${color.hex} (${color.role || 'brand color'})`).join(', ')}.` : '',
+      style.logoAssetId ? 'A brand logo image is attached. Use the exact supplied mark and preserve its proportions and colors.' : '',
+      style.referenceImageAssetId ? 'A sample campaign image is attached as visual guidance. Match its visual language without copying its content.' : '',
       'Create a cohesive, short-form social video. Do not render readable text into the frames; leave space for captions and overlays to be added in editing.',
     ].filter(Boolean).join('\n\n');
     try {
+      const brandAssets = await loadTemplateBrandInputs(template);
       const response = await fetch('/api/generate-video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, maxSpendUsd: Number(video.maxSpendUsd) }),
+        body: JSON.stringify({ prompt, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution, maxSpendUsd: Number(video.maxSpendUsd), brandAssets }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
