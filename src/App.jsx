@@ -43,6 +43,7 @@ import TrendRadar from './components/TrendRadar';
 import OperationalModes from './components/OperationalModes';
 import StyleVaultAssets from './components/StyleVaultAssets';
 import { processScheduledCampaign, processScheduledReplies } from './lib/scheduledAutomation';
+import { deleteTemplateMediaAssets } from './lib/mediaAssets';
 
 const TONES = [
   'Corporate Authoritative',
@@ -180,6 +181,7 @@ export default function App() {
 
   // Create Modal state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [deleteTemplateOpen, setDeleteTemplateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
@@ -220,6 +222,19 @@ export default function App() {
     setTemplates((prev) =>
       prev.map((t) => (t.id === selectedTemplateId ? { ...t, ...updates } : t))
     );
+  };
+
+  const deleteSelectedTemplate = async () => {
+    if (!selectedTemplate || automationRuns[selectedTemplate.id]) return;
+    const templateId = selectedTemplate.id;
+    try { await deleteTemplateMediaAssets(templateId); } catch (error) { console.warn('Could not remove all cached campaign media for the deleted template.', error); }
+    setTemplates((prev) => prev.filter((template) => template.id !== templateId));
+    setTeam((members) => members.map((member) => ({ ...member, templateIds: (member.templateIds || []).filter((id) => id !== templateId) })));
+    automationLocksRef.current.delete(templateId);
+    setAutomationRuns((current) => { const next = { ...current }; delete next[templateId]; return next; });
+    setSelectedTemplateId(null);
+    setWorkspaceTab('general');
+    setDeleteTemplateOpen(false);
   };
 
   const handleCopyId = (id) => {
@@ -782,6 +797,11 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-rose-400/20 bg-rose-400/[0.04] p-5">
+                  <div><h2 className="text-sm font-semibold text-rose-200">Danger zone</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/45">Delete this template and its saved settings, campaign schedule, activity history, and generated media from this browser.</p></div>
+                  <button type="button" onClick={() => setDeleteTemplateOpen(true)} disabled={Boolean(automationRuns[selectedTemplate.id])} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button>
+                  {automationRuns[selectedTemplate.id] && <p className="w-full text-[10px] text-amber-100/60">Wait for the active scheduled run to finish before deleting this template.</p>}
+                </section>
               </div>
             )}
 
@@ -870,6 +890,15 @@ export default function App() {
             </div>
             <div className="flex flex-wrap items-center gap-4"><label className="flex min-w-52 flex-1 items-center gap-3 text-xs text-white/65"><ZoomOut className="h-4 w-4" /><input aria-label="Cover zoom" type="range" min="1" max="3" step="0.05" value={coverZoom} onChange={(event) => setCoverZoom(Number(event.target.value))} className="flex-1 accent-[#10B981]" /><ZoomIn className="h-4 w-4" /></label><span className="text-xs text-white/45">{Math.round(coverZoom * 100)}%</span></div>
             <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button onClick={() => setCoverDraft(null)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/10">Cancel</button><button onClick={saveCoverCrop} className="rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400">Save cover</button></div>
+          </section>
+        </div>
+      )}
+
+      {deleteTemplateOpen && selectedTemplate && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="delete-template-title">
+          <section className="w-full max-w-md space-y-4 rounded-2xl border border-rose-400/20 bg-[#262626] p-6 shadow-2xl">
+            <div><h2 id="delete-template-title" className="text-lg font-bold text-rose-200">Delete {selectedTemplate.title}?</h2><p className="mt-2 text-sm leading-relaxed text-white/60">This permanently removes the template, its schedule and activity history, and its saved campaign images and videos from this browser. This cannot be undone.</p></div>
+            <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button type="button" onClick={() => setDeleteTemplateOpen(false)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button type="button" onClick={deleteSelectedTemplate} disabled={Boolean(automationRuns[selectedTemplate.id])} className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button></div>
           </section>
         </div>
       )}

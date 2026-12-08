@@ -87,6 +87,17 @@ export default function CampaignActivityLog({ templates }) {
         detail: publish.error,
       });
     }
+    for (const run of template.automationEvents || []) if (run?.timestamp) events.push({
+      id: `${template.id}-${run.id}`,
+      template,
+      kind: 'automation',
+      title: run.title || 'Scheduled campaign update',
+      status: run.status || 'unknown',
+      timestamp: run.timestamp,
+      channels: [run.mediaType === 'image' ? 'facebook-image' : 'facebook-reels'],
+      detail: run.detail,
+      model: `${run.mode || 'manual'} mode`,
+    });
     return events;
   }).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)), [templates]);
   const visible = entries.filter((entry) => {
@@ -113,8 +124,8 @@ export default function CampaignActivityLog({ templates }) {
       <section className="space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-4 shadow-lg">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1.5fr)_repeat(4,minmax(130px,1fr))_auto]">
           <label className="relative block"><span className="sr-only">Search campaign activity</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search campaigns, Pages, IDs…" className="h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] pl-9 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#10B981] focus:outline-none" /></label>
-          <label className="text-[10px] text-white/45">Status<select value={filter} onChange={(event) => setFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All statuses</option><option value="completed">Generated</option><option value="failed">Failed</option><option value="approved">Approved</option><option value="published">Published</option><option value="generating">In progress</option></select></label>
-          <label className="text-[10px] text-white/45">Event type<select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All event types</option><option value="generation">Media generation</option><option value="approval">Approvals</option><option value="publish">Publishing</option></select></label>
+          <label className="text-[10px] text-white/45">Status<select value={filter} onChange={(event) => setFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All statuses</option><option value="completed">Generated</option><option value="preparing">Preparing</option><option value="awaiting-approval">Awaiting approval</option><option value="publishing">Publishing</option><option value="skipped">Skipped</option><option value="failed">Failed</option><option value="approved">Approved</option><option value="published">Published</option><option value="generating">In progress</option></select></label>
+          <label className="text-[10px] text-white/45">Event type<select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All event types</option><option value="generation">Media generation</option><option value="automation">Scheduled runs</option><option value="approval">Approvals</option><option value="publish">Publishing</option></select></label>
           <label className="text-[10px] text-white/45">Campaign<select value={templateFilter} onChange={(event) => setTemplateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All campaigns</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.code} · {template.title}</option>)}</select></label>
           <label className="text-[10px] text-white/45">Date range<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
           <button type="button" onClick={resetFilters} className="self-end rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/60 hover:bg-white/5">Reset</button>

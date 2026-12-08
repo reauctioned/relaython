@@ -56,3 +56,27 @@ async function writeAsset(storeName, id, blob, mode = 'readonly') {
 
 export const storeImageAsset = (id, blob) => writeAsset('images', id, blob, 'readwrite');
 export const readImageAsset = (id) => writeAsset('images', id, null, 'readonly');
+
+export async function deleteTemplateMediaAssets(templateId) {
+  const db = await openVideoAssetStore();
+  const exactVideoId = `video-${templateId}`;
+  const prefixes = [`image-${templateId}-`, `video-${templateId}-`, `brand-logo-${templateId}-`, `brand-reference-${templateId}-`];
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(['images', 'videos'], 'readwrite');
+      for (const storeName of ['images', 'videos']) {
+        const store = transaction.objectStore(storeName);
+        const request = store.getAllKeys();
+        request.onsuccess = () => {
+          for (const key of request.result) {
+            if (key === exactVideoId || (typeof key === 'string' && prefixes.some((prefix) => key.startsWith(prefix)))) store.delete(key);
+          }
+        };
+        request.onerror = () => reject(request.error);
+      }
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally { db.close(); }
+}

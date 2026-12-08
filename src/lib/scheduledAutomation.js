@@ -16,6 +16,22 @@ function append(list, event, limit = 100) {
   return [...(Array.isArray(list) ? list : []), event].slice(-limit);
 }
 
+function automationEvent(mode, status, scheduledFor, mediaType, detail = '') {
+  const labels = {
+    preparing: 'Scheduled campaign started',
+    'awaiting-approval': 'Hybrid campaign ready for approval',
+    publishing: 'Scheduled campaign is publishing',
+    published: mode === 'ai' ? 'AI campaign published automatically' : 'Scheduled campaign published',
+    failed: 'Scheduled campaign failed',
+    skipped: 'Scheduled slot skipped',
+  };
+  return { id: `automation-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, mode, status, title: labels[status] || 'Scheduled campaign updated', timestamp: new Date().toISOString(), scheduledFor, mediaType, detail };
+}
+
+function appendAutomation(template, ...events) {
+  return events.reduce((list, event) => append(list, event), template.automationEvents || []);
+}
+
 function pickCaption(script, fallback) {
   const found = script.match(/(?:social\s+)?(?:post\s+)?caption\s*[:\-]\s*([\s\S]*?)(?=\n\s*(?:hashtags?|call\s+to\s+action|cta)\s*[:\-]|$)/i)?.[1]?.trim();
   return (found || fallback || '').slice(0, 2200);
@@ -31,8 +47,9 @@ function reportProgress(onProgress, phase) {
 
 async function prepareCampaign(template, slotAt, onProgress) {
   const schedule = template.automationSchedule || {};
-  const imageCampaign = template.automationMode === 'hybrid' && schedule.mediaType === 'image';
-  const localSampleImage = imageCampaign && template.imageSettings?.model === 'local-sample-renderer';
+  const imageCampaign = ['hybrid', 'ai'].includes(template.automationMode) && schedule.mediaType === 'image';
+  const localSampleImage = template.automationMode === 'hybrid' && imageCampaign && template.imageSettings?.model === 'local-sample-renderer';
+  if (template.automationMode === 'ai' && imageCampaign && template.imageSettings?.model === 'local-sample-renderer') throw new Error('AI mode needs the connected Gemini image model; local sample images are for Hybrid testing only.');
   if (!imageCampaign && template.videoSettings?.model === 'local-sample-renderer') throw new Error('Automated video campaigns require the connected Gemini Omni video model. The local sample renderer is for manual testing only.');
   reportProgress(onProgress, 'trends');
   const metaResponse = await fetch('/api/meta/status', { cache: 'no-store' });
@@ -90,6 +107,8 @@ async function prepareCampaign(template, slotAt, onProgress) {
       `Campaign: ${template.title}.`, scriptResult.text,
       trendKeywords.length ? `Relevant trend references: ${trendKeywords.join(', ')}.` : '',
       `Brand visual style: ${template.styleVault?.visualStyle || 'Polished, clear, brand-safe social creative.'}`,
+      template.styleVault?.brandRead ? `Detected brand character: ${template.styleVault.brandRead}` : '',
+      template.styleVault?.audienceFit ? `Audience direction: ${template.styleVault.audienceFit}` : '',
       `Brand colors: ${template.styleVault?.colorCues || 'Use campaign template colors.'}`,
       Array.isArray(template.styleVault?.colorPalette) && template.styleVault.colorPalette.length ? `Brand palette: ${template.styleVault.colorPalette.map((color) => `${color.name} ${color.hex} (${color.role || 'brand color'})`).join(', ')}.` : '',
       template.styleVault?.logoAssetId ? 'An exact brand logo image is attached; preserve its shape and colors.' : '',
@@ -122,6 +141,8 @@ async function prepareCampaign(template, slotAt, onProgress) {
       `Campaign: ${template.title}.`, `Script: ${scriptResult.text}`,
       trendKeywords.length ? `Relevant trend references: ${trendKeywords.join(', ')}.` : '',
       `Brand visual style: ${template.styleVault?.visualStyle || 'Polished, clear, brand-safe social creative.'}`,
+      template.styleVault?.brandRead ? `Detected brand character: ${template.styleVault.brandRead}` : '',
+      template.styleVault?.audienceFit ? `Audience direction: ${template.styleVault.audienceFit}` : '',
       `Brand colors: ${template.styleVault?.colorCues || 'Use campaign template colors.'}`,
       Array.isArray(template.styleVault?.colorPalette) && template.styleVault.colorPalette.length ? `Brand palette: ${template.styleVault.colorPalette.map((color) => `${color.name} ${color.hex} (${color.role || 'brand color'})`).join(', ')}.` : '',
       template.styleVault?.logoAssetId ? 'An exact brand logo image is attached; preserve its shape and colors.' : '',
@@ -195,40 +216,52 @@ export async function processScheduledCampaign(template, onProgress) {
     if (pending?.scheduledFor === schedule.nextRunAt && pending.status === 'awaiting-approval') {
       if (now < slotTime || template.publishReview?.status !== 'approved' || (template.publishReview.mediaType && template.publishReview.mediaType !== (pending.mediaType || 'video'))) return null;
       try {
+        const publishingEvent = automationEvent(mode, 'publishing', schedule.nextRunAt, pending.mediaType || 'video');
         reportProgress(onProgress, 'publishing');
         const event = pending.mediaType === 'image'
           ? await publishImage(template, template.imageJob, schedule.nextRunAt)
           : await publishVideo(template, template.videoJob, schedule.nextRunAt);
-        return { publishResult: event, publishEvents: append(template.publishEvents, event), pendingScheduledPost: { ...pending, status: 'published' }, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
+        return { publishResult: event, publishEvents: append(template.publishEvents, event), automationEvents: appendAutomation(template, publishingEvent, automationEvent(mode, 'published', schedule.nextRunAt, pending.mediaType || 'video')), pendingScheduledPost: { ...pending, status: 'published' }, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
       } catch (error) {
         const event = { id: `scheduled-${Date.now()}`, status: 'failed', pageId: template.publishPageId, pageName: 'Facebook Page', attemptedAt: new Date().toISOString(), scheduledFor: schedule.nextRunAt, error: error.message };
-        return { publishResult: event, publishEvents: append(template.publishEvents, event), pendingScheduledPost: { ...pending, status: 'publish-failed' }, automationSchedule: { ...schedule, enabled: false, lastError: error.message } };
+        return { publishResult: event, publishEvents: append(template.publishEvents, event), automationEvents: appendAutomation(template, automationEvent(mode, 'publishing', schedule.nextRunAt, pending.mediaType || 'video'), automationEvent(mode, 'failed', schedule.nextRunAt, pending.mediaType || 'video', error.message)), pendingScheduledPost: { ...pending, status: 'publish-failed' }, automationSchedule: { ...schedule, enabled: false, lastError: error.message } };
       }
     }
     if (pending?.scheduledFor === schedule.nextRunAt) return null;
     const prepTime = slotTime - Math.max(2, Number(schedule.prepLeadHours) || 24) * 60 * 60 * 1000;
     if (now < prepTime) return null;
+    const startedEvent = automationEvent(mode, 'preparing', schedule.nextRunAt, schedule.mediaType || 'video');
     try {
       patch = await prepareCampaign(template, schedule.nextRunAt, onProgress);
-      return { ...patch, automationSchedule: { ...schedule, lastError: '' } };
+      return { ...patch, automationEvents: appendAutomation(template, startedEvent, automationEvent(mode, 'awaiting-approval', schedule.nextRunAt, schedule.mediaType || 'video')), automationSchedule: { ...schedule, lastError: '' } };
     } catch (error) {
       const event = { id: `automation-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: 'Scheduled campaign automation', channels: schedule.mediaType === 'image' ? ['image-post'] : ['facebook-reels'], error: error.message };
+      const automationEvents = appendAutomation(template, startedEvent, automationEvent(mode, 'failed', schedule.nextRunAt, schedule.mediaType || 'video', error.message));
       return schedule.mediaType === 'image'
-        ? { imageJob: event, imageEvents: append(template.imageEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } }
-        : { videoJob: event, videoEvents: append(template.videoEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } };
+        ? { imageJob: event, imageEvents: append(template.imageEvents, event), automationEvents, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } }
+        : { videoJob: event, videoEvents: append(template.videoEvents, event), automationEvents, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } };
     }
   }
 
   if (now < slotTime) return null;
   if (mode === 'ai') {
+    const startedEvent = automationEvent(mode, 'preparing', schedule.nextRunAt, schedule.mediaType || 'video');
     try {
       patch = await prepareCampaign(template, schedule.nextRunAt, onProgress);
       reportProgress(onProgress, 'publishing');
-      const event = await publishVideo({ ...template, ...patch }, patch.videoJob, schedule.nextRunAt);
-      return { ...patch, publishResult: event, publishEvents: append(template.publishEvents, event), pendingScheduledPost: { ...patch.pendingScheduledPost, status: 'published' }, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
+      const preparedTemplate = { ...template, ...patch };
+      const isImage = patch.pendingScheduledPost?.mediaType === 'image';
+      const event = isImage
+        ? await publishImage(preparedTemplate, patch.imageJob, schedule.nextRunAt)
+        : await publishVideo(preparedTemplate, patch.videoJob, schedule.nextRunAt);
+      return { ...patch, publishResult: event, publishEvents: append(template.publishEvents, event), automationEvents: appendAutomation(template, startedEvent, automationEvent(mode, 'published', schedule.nextRunAt, isImage ? 'image' : 'video')), pendingScheduledPost: { ...patch.pendingScheduledPost, status: 'published' }, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
     } catch (error) {
-      const event = { id: `automation-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: 'Scheduled campaign automation', channels: ['facebook-reels'], error: error.message };
-      return { videoJob: event, videoEvents: append(template.videoEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } };
+      const imageCampaign = schedule.mediaType === 'image';
+      const event = { id: `automation-${Date.now()}`, status: 'failed', createdAt: new Date().toISOString(), model: 'Scheduled campaign automation', channels: imageCampaign ? ['facebook-page'] : ['facebook-reels'], error: error.message };
+      const automationEvents = appendAutomation(template, startedEvent, automationEvent(mode, 'failed', schedule.nextRunAt, imageCampaign ? 'image' : 'video', error.message));
+      return imageCampaign
+        ? { imageJob: event, imageEvents: append(template.imageEvents, event), automationEvents, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } }
+        : { videoJob: event, videoEvents: append(template.videoEvents, event), automationEvents, automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: error.message } };
     }
   }
 
@@ -239,15 +272,16 @@ export async function processScheduledCampaign(template, onProgress) {
   if (template.publishReview?.status !== 'approved' || (template.publishReview.mediaType && template.publishReview.mediaType !== mediaType) || !job?.assetId || !template.postCaption?.trim() || hasAlreadyPublished) {
     const message = `Manual mode skipped a scheduled slot because there was no new approved ${mediaType} and caption ready.`;
     const event = { id: `scheduled-${Date.now()}`, status: 'failed', pageId: template.publishPageId, pageName: 'Facebook Page', attemptedAt: new Date().toISOString(), scheduledFor: schedule.nextRunAt, error: message };
-    return { publishEvents: append(template.publishEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: message } };
+    return { publishEvents: append(template.publishEvents, event), automationEvents: appendAutomation(template, automationEvent(mode, 'skipped', schedule.nextRunAt, mediaType, message)), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: message } };
   }
   try {
+    const publishingEvent = automationEvent(mode, 'publishing', schedule.nextRunAt, mediaType);
     reportProgress(onProgress, 'publishing');
     const event = latestImage ? await publishImage(template, job, schedule.nextRunAt) : await publishVideo(template, job, schedule.nextRunAt);
-    return { publishResult: event, publishEvents: append(template.publishEvents, event), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
+    return { publishResult: event, publishEvents: append(template.publishEvents, event), automationEvents: appendAutomation(template, publishingEvent, automationEvent(mode, 'published', schedule.nextRunAt, mediaType)), automationSchedule: { ...schedule, nextRunAt: nextSlot(schedule.nextRunAt, schedule.postsPerWeek), lastError: '' } };
   } catch (error) {
     const event = { id: `scheduled-${Date.now()}`, status: 'failed', pageId: template.publishPageId, pageName: 'Facebook Page', attemptedAt: new Date().toISOString(), scheduledFor: schedule.nextRunAt, error: error.message };
-    return { publishResult: event, publishEvents: append(template.publishEvents, event), automationSchedule: { ...schedule, enabled: false, lastError: error.message } };
+    return { publishResult: event, publishEvents: append(template.publishEvents, event), automationEvents: appendAutomation(template, automationEvent(mode, 'publishing', schedule.nextRunAt, mediaType), automationEvent(mode, 'failed', schedule.nextRunAt, mediaType, error.message)), automationSchedule: { ...schedule, enabled: false, lastError: error.message } };
   }
 }
 

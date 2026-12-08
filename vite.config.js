@@ -140,13 +140,16 @@ function brandPaletteApi(apiKey) {
         try {
           let rawBody = ''
           for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 4_000_000) throw new Error('The palette reference image is too large.') }
-          const { idea = '', referenceImage } = JSON.parse(rawBody || '{}')
-          if (!String(idea).trim() && !referenceImage?.data) { response.statusCode = 400; throw new Error('Add a short brand idea or a sample image.') }
-          const parts = [{ text: `Suggest a practical visual brand palette for a social content template. Use the optional brand idea and image reference as design cues. Return JSON only with this shape: {"palette":[{"name":"...","hex":"#RRGGBB","role":"Primary|Secondary|Accent|Background|Text"}],"visualStyle":"one concise sentence"}. Include 4 or 5 distinct colors with valid six-digit hex values. Preserve recognizable colors from a provided logo or image instead of inventing a conflicting palette. Brand idea: ${String(idea).slice(0, 500) || 'Infer from the attached image.'}` }]
-          if (referenceImage?.data) {
-            if (!['image/png', 'image/jpeg', 'image/webp'].includes(referenceImage.mimeType) || referenceImage.data.length > 2_800_000) { response.statusCode = 400; throw new Error('Use a PNG, JPG, or WEBP sample image under 2 MB.') }
-            parts.push({ inline_data: { mime_type: referenceImage.mimeType, data: referenceImage.data } })
+          const { idea = '', researchContext = '', logoImage, referenceImage } = JSON.parse(rawBody || '{}')
+          if (!String(idea).trim() && !logoImage?.data && !referenceImage?.data) { response.statusCode = 400; throw new Error('Upload a logo or sample image, or add a short brand idea.') }
+          const parts = [{ text: `You are a brand strategist and visual identity analyst. Analyze the attached LOGO first: identify its visible colors, visual style, likely industry cues, and personality. Use the sample image only as a secondary visual reference. Create a practical social content brand kit with a 4-5 color palette; preserve recognizable logo colors, add complementary neutral/support colors, and keep contrast usable. Infer likely audience and brand category from the logo and context, but clearly avoid claiming facts about the company that are not visible or provided. Use your general knowledge to recommend current, appropriate visual conventions for that category and audience; do not claim live web research or current trend data. Return JSON only: {"palette":[{"name":"...","hex":"#RRGGBB","role":"Primary|Secondary|Accent|Background|Text"}],"visualStyle":"one concise sentence","brandRead":"one short sentence on inferred visual character/category","audienceFit":"one short sentence explaining who this direction suits"}. Brand or campaign description: ${String(idea).slice(0, 500) || 'Infer from the logo and images.'} Audience or region context: ${String(researchContext).slice(0, 300) || 'Infer cautiously; use a broadly suitable direction.'}` }]
+          const addImage = (image, label) => {
+            if (!image?.data) return
+            if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType) || image.data.length > 2_800_000) { response.statusCode = 400; throw new Error(`Use a PNG, JPG, or WEBP ${label} under 2 MB.`) }
+            parts.push({ text: `Attached ${label}:` }, { inline_data: { mime_type: image.mimeType, data: image.data } })
           }
+          addImage(logoImage, 'brand logo')
+          addImage(referenceImage, 'sample image')
           const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json' } }),
@@ -154,11 +157,25 @@ function brandPaletteApi(apiKey) {
           const payload = await upstream.json()
           if (!upstream.ok) { response.statusCode = upstream.status; throw new Error(payload.error?.message || 'Gemini could not suggest a brand palette.') }
           const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim()
-          const parsed = JSON.parse(text?.replace(/^```(?:json)?\s*|\s*```$/g, '') || '{}')
+          const cleanModelJson = (value) => {
+            const candidate = String(value || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+            const start = candidate.indexOf('{')
+            const end = candidate.lastIndexOf('}')
+            if (start < 0 || end <= start) throw new Error('The AI returned an incomplete brand kit. Please try again.')
+            const jsonText = candidate.slice(start, end + 1)
+            try { return JSON.parse(jsonText) }
+            catch {
+              // Recover common model formatting mistakes inside quoted strings without hiding structural errors.
+              const repaired = jsonText.replace(/("(?:[^"\\]|\\.)*")/gs, (quoted) => quoted.replace(/\r?\n/g, '\\n').replace(/\t/g, '\\t'))
+              try { return JSON.parse(repaired) }
+              catch { throw new Error('The AI returned malformed brand kit data. Please try again.') }
+            }
+          }
+          const parsed = cleanModelJson(text)
           const palette = (Array.isArray(parsed.palette) ? parsed.palette : []).filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '') && typeof color.name === 'string').slice(0, 5).map((color) => ({ name: color.name.slice(0, 40), hex: color.hex.toUpperCase(), role: String(color.role || '').slice(0, 24) }))
           if (palette.length < 3) throw new Error('The palette suggestion was incomplete. Try another description or sample image.')
           response.statusCode = 200
-          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), model: 'gemini-3.5-flash' }))
+          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), brandRead: String(parsed.brandRead || '').slice(0, 240), audienceFit: String(parsed.audienceFit || '').slice(0, 240), model: 'gemini-3.5-flash' }))
         } catch (error) {
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Palette suggestion failed.' }))
