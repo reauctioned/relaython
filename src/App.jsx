@@ -447,6 +447,7 @@ export default function App() {
                         { id: 'modes', label: 'Operational Mode', icon: Bot },
                         { id: 'oauth', label: 'Social OAuth', icon: KeyRound },
                         { id: 'vault', label: 'Style Vault', icon: ShieldCheck },
+                        { id: 'delete-template', label: 'Delete template', icon: Trash2, danger: true },
                       ],
                     },
                   ].map((group) => (
@@ -462,8 +463,10 @@ export default function App() {
                           return (
                             <button
                               key={item.id}
-                              onClick={() => setWorkspaceTab(item.id)}
-                              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                              onClick={() => item.danger ? setDeleteTemplateOpen(true) : setWorkspaceTab(item.id)}
+                              disabled={Boolean(item.danger && automationRuns[selectedTemplate.id])}
+                              title={item.danger && automationRuns[selectedTemplate.id] ? 'Wait for the scheduled run to finish before deleting' : undefined}
+                              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${item.danger ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40' :
                                 isActive
                                   ? 'bg-white/10 text-[#FCFDFB]'
                                   : 'text-white/60 hover:text-[#FCFDFB] hover:bg-white/5'
@@ -797,11 +800,6 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-                <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-rose-400/20 bg-rose-400/[0.04] p-5">
-                  <div><h2 className="text-sm font-semibold text-rose-200">Danger zone</h2><p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/45">Delete this template and its saved settings, campaign schedule, activity history, and generated media from this browser.</p></div>
-                  <button type="button" onClick={() => setDeleteTemplateOpen(true)} disabled={Boolean(automationRuns[selectedTemplate.id])} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button>
-                  {automationRuns[selectedTemplate.id] && <p className="w-full text-[10px] text-amber-100/60">Wait for the active scheduled run to finish before deleting this template.</p>}
-                </section>
               </div>
             )}
 
