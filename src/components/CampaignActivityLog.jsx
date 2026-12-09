@@ -8,6 +8,8 @@ const CHANNEL_LABELS = {
   'youtube-shorts': 'YouTube Shorts',
   'image-post': 'Image post',
   'facebook-image': 'Facebook image',
+  facebook: 'Facebook Page',
+  instagram: 'Instagram Reel',
 };
 
 function formatDate(value) {
@@ -71,20 +73,23 @@ export default function CampaignActivityLog({ templates }) {
     const publishEvents = template.publishEvents?.length ? template.publishEvents : (template.publishResult ? [template.publishResult] : []);
     for (const publish of publishEvents) {
       const isPublished = publish.status === 'published';
+      const isPartial = publish.status === 'partial';
       const timestamp = isPublished ? publish.publishedAt : publish.attemptedAt;
       if (!timestamp) continue;
+      const destinations = publish.destinations || [];
       events.push({
         id: `${template.id}-${publish.id || `published-${timestamp}`}`,
         template,
         kind: 'publish',
-        title: isPublished ? 'Published to Facebook Page' : 'Facebook publishing failed',
-        status: isPublished ? 'published' : 'failed',
+        title: isPublished ? `Published to ${destinations.length > 1 ? `${destinations.length} platforms` : 'social account'}` : isPartial ? 'Partially published' : 'Publishing failed',
+        status: publish.status || 'failed',
         timestamp,
-        channels: [publish.mediaType === 'image' ? 'facebook-image' : 'facebook-reels'],
-        pageName: publish.pageName,
+        channels: destinations.length ? destinations.map((destination) => destination.platform) : [publish.mediaType === 'image' ? 'facebook-image' : 'facebook-reels'],
+        pageName: destinations.map((destination) => destination.accountName).filter(Boolean).join(', ') || publish.pageName,
         postId: publish.postId,
         permalinkUrl: publish.permalinkUrl,
         detail: publish.error,
+        destinations,
       });
     }
     for (const run of template.automationEvents || []) if (run?.timestamp) events.push({
@@ -124,7 +129,7 @@ export default function CampaignActivityLog({ templates }) {
       <section className="space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-4 shadow-lg">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1.5fr)_repeat(4,minmax(130px,1fr))_auto]">
           <label className="relative block"><span className="sr-only">Search campaign activity</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search campaigns, Pages, IDs…" className="h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] pl-9 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#10B981] focus:outline-none" /></label>
-          <label className="text-[10px] text-white/45">Status<select value={filter} onChange={(event) => setFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All statuses</option><option value="completed">Generated</option><option value="preparing">Preparing</option><option value="awaiting-approval">Awaiting approval</option><option value="publishing">Publishing</option><option value="skipped">Skipped</option><option value="failed">Failed</option><option value="approved">Approved</option><option value="published">Published</option><option value="generating">In progress</option></select></label>
+          <label className="text-[10px] text-white/45">Status<select value={filter} onChange={(event) => setFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All statuses</option><option value="completed">Generated</option><option value="preparing">Preparing</option><option value="awaiting-approval">Awaiting approval</option><option value="publishing">Publishing</option><option value="skipped">Skipped</option><option value="failed">Failed</option><option value="partial">Partially published</option><option value="approved">Approved</option><option value="published">Published</option><option value="generating">In progress</option></select></label>
           <label className="text-[10px] text-white/45">Event type<select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All event types</option><option value="generation">Media generation</option><option value="automation">Scheduled runs</option><option value="approval">Approvals</option><option value="publish">Publishing</option></select></label>
           <label className="text-[10px] text-white/45">Campaign<select value={templateFilter} onChange={(event) => setTemplateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">All campaigns</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.code} · {template.title}</option>)}</select></label>
           <label className="text-[10px] text-white/45">Date range<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
@@ -136,8 +141,29 @@ export default function CampaignActivityLog({ templates }) {
         {visible.length ? <div className="divide-y divide-white/5">{visible.map((entry) => {
           const approved = entry.status === 'approved' || entry.status === 'published';
           const failed = entry.status === 'failed';
+          const partial = entry.status === 'partial';
           const Icon = approved ? CheckCircle2 : failed ? CircleAlert : entry.kind === 'generation' ? (entry.channels.includes('image-post') ? ImageIcon : Film) : Clock3;
-          return <article key={entry.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[1fr_auto] sm:items-center"><div className="flex min-w-0 items-start gap-3"><div className={`mt-0.5 rounded-lg border p-2 ${approved ? 'border-emerald-400/20 bg-emerald-400/5 text-emerald-300' : failed ? 'border-rose-400/20 bg-rose-400/5 text-rose-300' : 'border-white/10 bg-white/5 text-[#10B981]'}`}><Icon className="h-4 w-4" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="text-xs font-semibold">{entry.title}</h2><span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/45">{entry.status}</span></div><p className="mt-1 truncate text-xs text-white/60">{entry.template.code} · {entry.template.title}{entry.pageName ? ` · ${entry.pageName}` : ''}</p><p className="mt-1 text-[10px] text-white/40">{[entry.model, entry.duration && `${entry.duration}s`, entry.resolution].filter(Boolean).join(' · ') || 'Campaign activity'}{Number.isFinite(entry.cost) ? ` · est. $${entry.cost.toFixed(2)}` : ''}{entry.postId ? ` · post ${entry.postId}` : ''}</p>{entry.detail && <p className="mt-1 text-[10px] text-rose-200/70">{entry.detail}</p>}{entry.permalinkUrl && <a href={entry.permalinkUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-300 hover:text-emerald-200">View post <ExternalLink className="h-3 w-3" /></a>}<div className="mt-2 flex flex-wrap gap-1.5">{entry.channels.map((channel) => <span key={channel} className="rounded-full bg-white/5 px-2 py-1 text-[9px] text-white/45">{CHANNEL_LABELS[channel] || channel}</span>)}</div></div></div><time className="whitespace-nowrap text-[10px] text-white/40">{formatDate(entry.timestamp)}</time></article>;
+          return (
+            <article key={entry.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[1fr_auto] sm:items-center">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className={`mt-0.5 rounded-lg border p-2 ${approved ? 'border-emerald-400/20 bg-emerald-400/5 text-emerald-300' : partial ? 'border-amber-300/20 bg-amber-300/5 text-amber-200' : failed ? 'border-rose-400/20 bg-rose-400/5 text-rose-300' : 'border-white/10 bg-white/5 text-[#10B981]'}`}><Icon className="h-4 w-4" /></div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2"><h2 className="text-xs font-semibold">{entry.title}</h2><span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/45">{entry.status}</span></div>
+                  <p className="mt-1 truncate text-xs text-white/60">{entry.template.code} · {entry.template.title}{entry.pageName ? ` · ${entry.pageName}` : ''}</p>
+                  <p className="mt-1 text-[10px] text-white/40">{[entry.model, entry.duration && `${entry.duration}s`, entry.resolution].filter(Boolean).join(' · ') || 'Campaign activity'}{Number.isFinite(entry.cost) ? ` · est. $${entry.cost.toFixed(2)}` : ''}{entry.postId ? ` · post ${entry.postId}` : ''}</p>
+                  {entry.detail && <p className="mt-1 text-[10px] text-rose-200/70">{entry.detail}</p>}
+                  {(entry.destinations || []).map((destination) => (
+                    <div key={`${destination.platform}-${destination.postId || destination.status}`} className="mt-2 text-[10px] text-white/50">
+                      {destination.accountName || CHANNEL_LABELS[destination.platform] || destination.platform}: {destination.status}{destination.postId ? ` · ${destination.postId}` : ''}{destination.error ? ` · ${destination.error}` : ''}{destination.permalinkUrl && <> · <a href={destination.permalinkUrl} target="_blank" rel="noreferrer" className="font-semibold text-emerald-300 hover:text-emerald-200">View post</a></>}
+                    </div>
+                  ))}
+                  {!(entry.destinations || []).length && entry.permalinkUrl && <a href={entry.permalinkUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-300 hover:text-emerald-200">View post <ExternalLink className="h-3 w-3" /></a>}
+                  <div className="mt-2 flex flex-wrap gap-1.5">{entry.channels.map((channel) => <span key={channel} className="rounded-full bg-white/5 px-2 py-1 text-[9px] text-white/45">{CHANNEL_LABELS[channel] || channel}</span>)}</div>
+                </div>
+              </div>
+              <time className="whitespace-nowrap text-[10px] text-white/40">{formatDate(entry.timestamp)}</time>
+            </article>
+          );
         })}</div> : <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center"><ScrollText className="h-8 w-8 text-white/20" /><h2 className="mt-4 text-sm font-semibold">No matching activity</h2><p className="mt-2 max-w-md text-xs leading-relaxed text-white/45">Try a different search or filter. Generation, approvals, and Facebook publishing attempts appear here.</p><button type="button" onClick={resetFilters} className="mt-4 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Clear filters</button></div>}
       </section>
       <p className="text-[10px] leading-relaxed text-white/35">Activity is stored with campaign templates in this browser. Publishing entries show successful posts and failed attempts, including the selected Facebook Page and Meta post ID when available.</p>

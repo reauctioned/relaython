@@ -366,6 +366,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
   let userAccessToken = ''
   let oauthConnected = false
   let connectionIssue = ''
+  let instagramIssue = ''
   const configured = Boolean(appId && appSecret && redirectUri)
   const appSecretProof = (token) => createHmac('sha256', appSecret).update(token).digest('hex')
 
@@ -389,15 +390,17 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
         try {
           const url = new URL(request.url, 'http://localhost')
           if (url.pathname === '/api/meta/status' && request.method === 'GET') {
-            sendJson(200, { configured, connected: oauthConnected, hasPages: pages.size > 0, connectionIssue, pages: [...pages.values()].map(({ id, name, picture }) => ({ id, name, picture })) })
+            sendJson(200, { configured, connected: oauthConnected, hasPages: pages.size > 0, connectionIssue, instagramIssue, pages: [...pages.values()].map(({ id, name, picture, instagram }) => ({ id, name, picture, instagram })) })
             return
           }
           if (url.pathname === '/api/meta/connect' && request.method === 'GET') {
             if (!configured) return sendJson(503, { error: 'Add META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI to .env.local, then restart Vite.' })
             const state = randomBytes(24).toString('hex')
-            oauthStates.set(state, Date.now())
+            const includeInstagram = url.searchParams.get('instagram') === '1'
+            oauthStates.set(state, { issuedAt: Date.now(), includeInstagram })
             const authorize = new URL(`https://www.facebook.com/${graphVersion}/dialog/oauth`)
             const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts']
+            if (includeInstagram) scopes.push('instagram_basic', 'instagram_content_publish')
             if (enableEngagementScopes) scopes.push('pages_read_user_content', 'pages_manage_engagement')
             authorize.search = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, state, response_type: 'code', scope: scopes.join(',') }).toString()
             redirect(authorize.toString())
@@ -409,9 +412,9 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
               return redirect('/?meta=denied')
             }
             const state = url.searchParams.get('state') || ''
-            const issuedAt = oauthStates.get(state)
+            const stateData = oauthStates.get(state)
             oauthStates.delete(state)
-            if (!issuedAt || Date.now() - issuedAt > 10 * 60 * 1000) return redirect('/?meta=invalid-state')
+            if (!stateData || Date.now() - stateData.issuedAt > 10 * 60 * 1000) return redirect('/?meta=invalid-state')
             const code = url.searchParams.get('code')
             if (!code || !configured) return redirect('/?meta=connect-failed')
             const tokenUrl = new URL(`https://graph.facebook.com/${graphVersion}/oauth/access_token`)
@@ -432,7 +435,27 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
             if (!accountsResponse.ok) throw new Error(accounts.error?.message || 'Could not load managed Facebook Pages.')
             pages.clear()
             for (const page of accounts.data || []) {
-              if (page.id && page.access_token) pages.set(page.id, { id: page.id, name: page.name || 'Facebook Page', picture: page.picture?.data?.url || '', accessToken: page.access_token, tasks: page.tasks || [] })
+              if (page.id && page.access_token) pages.set(page.id, { id: page.id, name: page.name || 'Facebook Page', picture: page.picture?.data?.url || '', accessToken: page.access_token, tasks: page.tasks || [], instagram: null })
+            }
+            instagramIssue = ''
+            if (stateData.includeInstagram) {
+              for (const page of pages.values()) {
+                const instagramUrl = new URL(`https://graph.facebook.com/${graphVersion}/${page.id}`)
+                instagramUrl.search = new URLSearchParams({ fields: 'instagram_business_account{id,username,profile_picture_url}', access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) }).toString()
+                try {
+                  const instagramResponse = await fetch(instagramUrl)
+                  const instagramResult = await instagramResponse.json()
+                  if (!instagramResponse.ok) {
+                    instagramIssue = instagramResult.error?.message || 'Instagram access was not returned. Check the Instagram permissions and app setup.'
+                    continue
+                  }
+                  const account = instagramResult.instagram_business_account
+                  pages.set(page.id, { ...page, instagram: account ? { id: account.id, username: account.username || '', picture: account.profile_picture_url || '' } : null })
+                } catch {
+                  instagramIssue = 'Could not check the Instagram accounts linked to your Pages.'
+                }
+              }
+              if (!instagramIssue && ![...pages.values()].some((page) => page.instagram)) instagramIssue = 'No Instagram Professional account was found on these Pages. Link a Business or Creator Instagram account to a Facebook Page, then reconnect.'
             }
             connectionIssue = pages.size ? '' : 'Meta approved sign-in, but no manageable Facebook Pages were returned. Check that this Facebook account has a Page role and grant the app pages_show_list and pages_read_engagement.'
             return redirect(pages.size ? '/?meta=connected' : '/?meta=no-pages')
@@ -442,6 +465,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
             userAccessToken = ''
             oauthConnected = false
             connectionIssue = ''
+            instagramIssue = ''
             return sendJson(200, { connected: false })
           }
           if (url.pathname === '/api/meta/engagement' && request.method === 'GET') {
@@ -561,6 +585,65 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
               if (permalinkResponse.ok && typeof permalink.permalink_url === 'string' && new URL(permalink.permalink_url).hostname.endsWith('facebook.com')) permalinkUrl = permalink.permalink_url
             } catch { /* The post succeeded; a missing permalink must not mark publishing as failed. */ }
             return sendJson(200, { id: published.id, pageId, pageName: page.name, permalinkUrl, publishedAt: new Date().toISOString() })
+          }
+          if (url.pathname === '/api/meta/publish-instagram-reel' && request.method === 'POST') {
+            if (!configured || !userAccessToken) return sendJson(401, { error: 'Connect Instagram through the Instagram card in Social Accounts first.' })
+            const pageId = url.searchParams.get('pageId') || ''
+            const page = pages.get(pageId)
+            if (!page?.instagram?.id) return sendJson(403, { error: 'Choose a Facebook Page with a linked Instagram Professional account, then reconnect Instagram access.' })
+            const mimeType = (request.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase()
+            if (mimeType !== 'video/mp4') return sendJson(400, { error: 'Instagram Reels publishing currently requires an MP4 video.' })
+            const chunks = []
+            let size = 0
+            for await (const chunk of request) {
+              size += chunk.length
+              if (size > 200 * 1024 * 1024) return sendJson(413, { error: 'Instagram Reels videos must be 200 MB or smaller in this prototype.' })
+              chunks.push(chunk)
+            }
+            const video = Buffer.concat(chunks)
+            if (!video.length) return sendJson(400, { error: 'The video file is empty.' })
+
+            const graphUrl = (path) => new URL(`https://graph.facebook.com/${graphVersion}/${path}`)
+            const containerParams = new URLSearchParams({ media_type: 'REELS', upload_type: 'resumable', caption: (url.searchParams.get('caption') || '').slice(0, 2200), is_ai_generated: 'true', access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) })
+            const containerResponse = await fetch(graphUrl(`${page.instagram.id}/media`), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: containerParams })
+            const container = await containerResponse.json()
+            if (!containerResponse.ok || !container.id) throw new Error(container.error?.message || 'Meta could not create the Instagram Reel upload.')
+
+            const uploadResponse = await fetch(`https://rupload.facebook.com/ig-api-upload/${graphVersion}/${container.id}`, {
+              method: 'POST',
+              headers: { Authorization: `OAuth ${page.accessToken}`, offset: '0', file_size: String(video.length), 'Content-Type': 'application/octet-stream' },
+              body: video,
+            })
+            const upload = await uploadResponse.json()
+            if (!uploadResponse.ok || upload.success !== true) throw new Error(upload.error?.message || upload.message || 'Meta could not upload the Reel video.')
+
+            let ready = false
+            for (let attempt = 0; attempt < 30; attempt += 1) {
+              const statusUrl = graphUrl(container.id)
+              statusUrl.search = new URLSearchParams({ fields: 'status_code', access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) }).toString()
+              const statusResponse = await fetch(statusUrl)
+              const status = await statusResponse.json()
+              if (!statusResponse.ok) throw new Error(status.error?.message || 'Could not check Instagram Reel processing status.')
+              if (status.status_code === 'FINISHED') { ready = true; break }
+              if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') throw new Error('Instagram could not process this video. Check the MP4 codec and Reel dimensions, then try again.')
+              await new Promise((resolve) => setTimeout(resolve, 1000))
+            }
+            if (!ready) throw new Error('Instagram is still processing the Reel. Wait a moment, then try publishing again.')
+
+            const publishParams = new URLSearchParams({ creation_id: container.id, access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) })
+            const publishResponse = await fetch(graphUrl(`${page.instagram.id}/media_publish`), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: publishParams })
+            const published = await publishResponse.json()
+            if (!publishResponse.ok || !published.id) throw new Error(published.error?.message || 'Meta could not publish the Instagram Reel.')
+
+            let permalinkUrl = ''
+            const permalinkRequest = graphUrl(published.id)
+            permalinkRequest.search = new URLSearchParams({ fields: 'permalink', access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) }).toString()
+            try {
+              const permalinkResponse = await fetch(permalinkRequest)
+              const permalink = await permalinkResponse.json()
+              if (permalinkResponse.ok && typeof permalink.permalink === 'string' && new URL(permalink.permalink).hostname.endsWith('instagram.com')) permalinkUrl = permalink.permalink
+            } catch { /* A missing permalink must not mark the successful Reel post as failed. */ }
+            return sendJson(200, { id: published.id, pageId, pageName: page.name, instagramId: page.instagram.id, instagramUsername: page.instagram.username || '', permalinkUrl, publishedAt: new Date().toISOString() })
           }
           sendJson(404, { error: 'Unknown Meta API endpoint.' })
         } catch (error) {
