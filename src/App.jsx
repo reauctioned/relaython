@@ -40,6 +40,7 @@ import CampaignMediaReview from './components/CampaignMediaReview';
 import CampaignActivityLog from './components/CampaignActivityLog';
 import MetaConnections from './components/MetaConnections';
 import TrendRadar from './components/TrendRadar';
+import InspirationTracker from './components/InspirationTracker';
 import OperationalModes from './components/OperationalModes';
 import StyleVaultAssets from './components/StyleVaultAssets';
 import { processScheduledCampaign, processScheduledReplies } from './lib/scheduledAutomation';
@@ -439,7 +440,10 @@ export default function App() {
                     },
                     {
                       label: 'Insights',
-                      items: [{ id: 'trends', label: 'Trend Radar', icon: Radar }],
+                      items: [
+                        { id: 'trends', label: 'Trend Radar', icon: Radar },
+                        { id: 'inspiration', label: 'Inspiration Tracker', icon: ExternalLink },
+                      ],
                     },
                     {
                       label: 'Settings',
@@ -812,6 +816,8 @@ export default function App() {
 
             {workspaceTab === 'trends' && <TrendRadar template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenIdeas={() => setWorkspaceTab('ideas')} />}
 
+            {workspaceTab === 'inspiration' && <InspirationTracker template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenIdeas={() => setWorkspaceTab('ideas')} />}
+
             {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} automationRun={automationRuns[selectedTemplate.id]} />}
 
             {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} onReviewToPreview={() => setWorkspaceTab('preview')} providerStatus={providerStatus} />}
@@ -860,7 +866,7 @@ export default function App() {
               </section>
             )}
 
-            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'image' && workspaceTab !== 'post-reply' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && workspaceTab !== 'trends' && workspaceTab !== 'modes' && (
+            {workspaceTab !== 'general' && workspaceTab !== 'vault' && workspaceTab !== 'ideas' && workspaceTab !== 'video' && workspaceTab !== 'image' && workspaceTab !== 'post-reply' && workspaceTab !== 'preview' && workspaceTab !== 'oauth' && workspaceTab !== 'trends' && workspaceTab !== 'inspiration' && workspaceTab !== 'modes' && (
               <div className="rounded-xl bg-[#FCFDFB] text-[#101719] p-8 shadow-lg space-y-2">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase text-[#10B981] font-bold">
                   <Sparkles className="w-4 h-4" />

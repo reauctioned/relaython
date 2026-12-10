@@ -49,6 +49,17 @@ function ideaBoardApi(apiKey) {
             const angle = template.trendAngles[keyword]
             return typeof angle === 'string' && angle.trim() ? `${keyword}: ${angle.trim().slice(0, 300)}` : null
           }).filter(Boolean) : []
+          const inspirationReferences = Array.isArray(template?.inspirationReferences) ? template.inspirationReferences
+            .filter((reference) => reference && reference.included !== false && typeof reference.url === 'string')
+            .slice(0, 20)
+            .map((reference, index) => {
+              const elements = Array.isArray(reference.elements) ? reference.elements.filter((item) => typeof item === 'string').slice(0, 8) : ['visual-style']
+              const priority = ['primary', 'secondary', 'subtle'].includes(reference.priority) ? reference.priority : 'secondary'
+              const rawInfluence = Number(reference.influence)
+              const influence = Number.isFinite(rawInfluence) ? Math.max(0, Math.min(100, rawInfluence)) : 50
+              return `#${index + 1} ${String(reference.label || 'Creative reference').slice(0, 100)} (${priority} priority, ${influence}% influence); elements: ${elements.length ? elements.join(', ') : 'none selected'}; notes: ${String(reference.notes || 'None').slice(0, 600)}; link: ${reference.url.slice(0, 500)}`
+            })
+            .filter((line) => !line.includes('0% influence') && !line.includes('elements: none selected')) : []
           const imageMode = generationMode === 'image'
           const systemPrompt = [
             imageMode ? 'You are the visual concept writer for Technergy campaign images.' : 'You are the short-form video scriptwriter for Technergy campaigns.',
@@ -59,6 +70,7 @@ function ideaBoardApi(apiKey) {
             `Voice: ${style.voice || 'Clear, human, specific.'}; visual style: ${style.visualStyle || 'Not specified'}; preferred phrases: ${style.preferredPhrases || 'None'}; avoid: ${style.avoidList || 'None'}; colors: ${style.colorCues || 'None'}.`,
             `Optional trend keywords selected by the user: ${trendKeywords.length ? trendKeywords.join(', ') : 'None'}. Use only when relevant to the campaign and audience; do not force a trend, invent popularity statistics, or make unsupported claims.`,
             `User-provided brand response angles for selected trends: ${trendAngles.length ? trendAngles.join(' | ') : 'None'}. Treat these as optional creative direction, keep the brand voice intact, and do not imply sponsorship, endorsement, or affiliation with referenced properties or people.`,
+            `User-selected creative references and weighting: ${inspirationReferences.length ? inspirationReferences.join('\n') : 'None active'}. Follow higher priorities before lower priorities and use each influence percentage as the approximate share of creative direction from that reference. Borrow only the selected elements and the user notes; adapt them into original work, never copy a reference post, character, logo, or distinctive execution. Preserve the campaign template brand identity and do not imply endorsement or affiliation.`,
           ].join('\n')
           const contents = [
             ...history.slice(-8).map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
@@ -83,6 +95,49 @@ function ideaBoardApi(apiKey) {
           if (!response.headersSent) response.setHeader('Content-Type', 'application/json')
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Script generation failed.' }))
+        }
+      })
+    },
+  }
+}
+
+function inspirationSuggestionApi(apiKey) {
+  return {
+    name: 'inspiration-suggestion-api',
+    configureServer(server) {
+      server.middlewares.use('/api/inspiration-suggest', async (request, response) => {
+        response.setHeader('Content-Type', 'application/json')
+        if (request.method !== 'POST') { response.statusCode = 405; return response.end(JSON.stringify({ error: 'Method not allowed.' })) }
+        if (!apiKey) { response.statusCode = 503; return response.end(JSON.stringify({ error: 'Add GEMINI_API_KEY to .env.local and restart Vite to generate inspiration suggestions.' })) }
+        try {
+          let rawBody = ''
+          for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 5_000) throw new Error('Suggestion request is too large.') }
+          const { url: rawUrl, template = {} } = JSON.parse(rawBody || '{}')
+          let referenceUrl
+          try { referenceUrl = new URL(String(rawUrl || '')) } catch { response.statusCode = 400; throw new Error('Enter a valid reference link.') }
+          if (!['http:', 'https:'].includes(referenceUrl.protocol)) { response.statusCode = 400; throw new Error('Only public http and https links can be used.') }
+          const domain = referenceUrl.hostname.replace(/^www\./, '')
+          const prompt = `You help a social content team create a concise creative reference card from a URL. The URL is a clue only; you do not have browser access and must not claim that you opened or inspected the page, post, or account. Infer the brand/account name from a known public brand or from the URL host/path. For a recognizable brand, suggest broadly known creative traits that could be adapted; for an unknown link, be explicit that notes are tentative and use only visible URL clues plus the campaign context. Avoid inventing details about a specific post. Suggest original inspiration directions, never copying. Return valid JSON only with this shape: {"name":"short brand/account name","notes":"one or two useful sentences describing relevant creative traits to consider adapting, with uncertainty stated when inferred","elements":["visual-style","colors","composition","typography","tone","pacing","storytelling","concept"]}. Include only the best 1-4 element IDs from that exact list. Reference URL: ${referenceUrl.href.slice(0, 1000)}. Domain: ${domain}. Campaign template: ${String(template.title || '').slice(0, 120)}. Context: ${String(template.description || '').slice(0, 300)}. Tags: ${String(template.tags || '').slice(0, 200)}.`
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 350, responseMimeType: 'application/json' } }),
+          })
+          const payload = await upstream.json()
+          if (!upstream.ok) { response.statusCode = upstream.status; throw new Error(payload.error?.message || 'AI could not suggest inspiration details.') }
+          const rawSuggestion = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim() || '{}'
+          const cleanJson = rawSuggestion.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+          const suggestion = JSON.parse(cleanJson)
+          const allowedElements = new Set(['visual-style', 'colors', 'composition', 'typography', 'tone', 'pacing', 'storytelling', 'concept'])
+          const result = {
+            name: String(suggestion.name || domain).slice(0, 100),
+            notes: String(suggestion.notes || '').slice(0, 600),
+            elements: Array.isArray(suggestion.elements) ? suggestion.elements.filter((item) => allowedElements.has(item)).slice(0, 4) : ['visual-style'],
+          }
+          response.statusCode = 200
+          response.end(JSON.stringify(result))
+        } catch (error) {
+          if (!response.statusCode || response.statusCode < 400) response.statusCode = 500
+          response.end(JSON.stringify({ error: error.message || 'Could not generate inspiration suggestions.' }))
         }
       })
     },
@@ -367,6 +422,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
   let oauthConnected = false
   let connectionIssue = ''
   let instagramIssue = ''
+  const instagramIntegrationEnabled = false
   const configured = Boolean(appId && appSecret && redirectUri)
   const appSecretProof = (token) => createHmac('sha256', appSecret).update(token).digest('hex')
 
@@ -397,6 +453,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
             if (!configured) return sendJson(503, { error: 'Add META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI to .env.local, then restart Vite.' })
             const state = randomBytes(24).toString('hex')
             const includeInstagram = url.searchParams.get('instagram') === '1'
+            if (includeInstagram && !instagramIntegrationEnabled) return sendJson(503, { error: 'Instagram connection is temporarily disabled. Connect Facebook Pages for this showcase.' })
             oauthStates.set(state, { issuedAt: Date.now(), includeInstagram })
             const authorize = new URL(`https://www.facebook.com/${graphVersion}/dialog/oauth`)
             const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts']
@@ -587,6 +644,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
             return sendJson(200, { id: published.id, pageId, pageName: page.name, permalinkUrl, publishedAt: new Date().toISOString() })
           }
           if (url.pathname === '/api/meta/publish-instagram-reel' && request.method === 'POST') {
+            if (!instagramIntegrationEnabled) return sendJson(503, { error: 'Instagram publishing is temporarily disabled. This showcase is configured for Facebook Pages.' })
             if (!configured || !userAccessToken) return sendJson(401, { error: 'Connect Instagram through the Instagram card in Social Accounts first.' })
             const pageId = url.searchParams.get('pageId') || ''
             const page = pages.get(pageId)
@@ -663,6 +721,6 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
   }
 })
