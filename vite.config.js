@@ -1,6 +1,105 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createHmac, randomBytes } from 'node:crypto'
+import { lookup } from 'node:dns/promises'
+import net from 'node:net'
+
+function isPublicAddress(address) {
+  if (net.isIPv4(address)) {
+    const [a, b] = address.split('.').map(Number)
+    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127))
+  }
+  if (net.isIPv6(address)) {
+    const value = address.toLowerCase()
+    return value === '::1' ? false : !(value === '::' || value.startsWith('fc') || value.startsWith('fd') || value.startsWith('fe8') || value.startsWith('fe9') || value.startsWith('fea') || value.startsWith('feb') || value.startsWith('::ffff:127.') || value.startsWith('::ffff:10.') || value.startsWith('::ffff:192.168.'))
+  }
+  return false
+}
+
+async function assertPublicWebUrl(url) {
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.') || url.username || url.password) throw new Error('Use a public http or https website link.')
+  if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.local')) throw new Error('Private and local links cannot be analyzed.')
+  if (net.isIP(url.hostname)) {
+    if (!isPublicAddress(url.hostname)) throw new Error('Private and local links cannot be analyzed.')
+    return
+  }
+  const addresses = await lookup(url.hostname, { all: true, verbatim: true })
+  if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) throw new Error('This link does not resolve to a public website.')
+}
+
+async function fetchBoundedText(url, maxBytes = 1_000_000, redirects = 0) {
+  await assertPublicWebUrl(url)
+  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(9000), headers: { 'User-Agent': 'TechnergyBrandKit/1.0 (+public brand color analysis)', Accept: 'text/html,text/css;q=0.9,*/*;q=0.1' } })
+  if ([301, 302, 303, 307, 308].includes(response.status)) {
+    if (redirects >= 3) throw new Error('The brand website redirected too many times.')
+    const location = response.headers.get('location')
+    if (!location) throw new Error('The brand website redirected without a destination.')
+    const nextUrl = new URL(location, url)
+    await assertPublicWebUrl(nextUrl)
+    return fetchBoundedText(nextUrl, maxBytes, redirects + 1)
+  }
+  if (!response.ok) throw new Error(`The brand website returned HTTP ${response.status}.`)
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('The brand website returned an empty response.')
+  const chunks = []
+  let size = 0
+  while (size < maxBytes) {
+    const { done, value } = await reader.read()
+    if (done) break
+    const chunk = value.subarray(0, maxBytes - size)
+    chunks.push(chunk)
+    size += chunk.length
+    if (chunk.length < value.length) break
+  }
+  await reader.cancel().catch(() => {})
+  return { text: Buffer.concat(chunks).toString('utf8'), contentType: response.headers.get('content-type') || '' , url }
+}
+
+function extractObservedColors(text) {
+  const counts = new Map()
+  const declarationText = [...text.matchAll(/(?:^|[;{])\s*(?:--[\w-]+|[\w-]+)\s*:\s*([^;}]+)/g)].map((match) => match[1]).join(';')
+  const inlineStyles = [...text.matchAll(/\bstyle\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]).join(';')
+  const searchable = `${declarationText};${inlineStyles}`
+  const add = (hex) => {
+    let value = hex.toLowerCase()
+    if (value.length === 4) value = `#${value.slice(1).split('').map((char) => char + char).join('')}`
+    if (value.length !== 7) return
+    const rgb = value.slice(1).match(/.{2}/g).map((part) => parseInt(part, 16))
+    const [r, g, b] = rgb
+    const max = Math.max(r, g, b); const min = Math.min(r, g, b)
+    if (max - min < 12 && (max < 24 || min > 238)) return
+    counts.set(value, (counts.get(value) || 0) + 1)
+  }
+  for (const match of searchable.matchAll(/#[0-9a-f]{3}(?:[0-9a-f]{3})?\b/gi)) add(match[0])
+  for (const match of searchable.matchAll(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/gi)) {
+    const rgb = match.slice(1, 4).map(Number)
+    if (rgb.every((part) => part >= 0 && part <= 255)) add(`#${rgb.map((part) => part.toString(16).padStart(2, '0')).join('')}`)
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([hex, occurrences]) => ({ hex: hex.toUpperCase(), occurrences }))
+}
+
+async function inspectBrandWebsite(pageUrl) {
+  const page = await fetchBoundedText(pageUrl, 1_000_000)
+  if (!/text\/html|application\/xhtml\+xml/i.test(page.contentType)) throw new Error('The link did not return an HTML page.')
+  const html = page.text
+  const styles = [html]
+  const themeColor = html.match(/<meta\b[^>]*name\s*=\s*["']theme-color["'][^>]*content\s*=\s*["']([^"']+)/i)?.[1]
+  if (themeColor) styles.push(`theme-color:${themeColor}`)
+  const cssLinks = [...html.matchAll(/<link\b[^>]*>/gi)].map((match) => match[0]).filter((tag) => /rel\s*=\s*["'][^"']*stylesheet/i.test(tag))
+  for (const tag of cssLinks.slice(0, 5)) {
+    const href = tag.match(/href\s*=\s*["']([^"']+)["']/i)?.[1]
+    if (!href) continue
+    try {
+      const cssUrl = new URL(href.replace(/&amp;/g, '&'), page.url)
+      const stylesheet = await fetchBoundedText(cssUrl, 300_000)
+      if (/text\/css|octet-stream|text\/plain/i.test(stylesheet.contentType)) styles.push(stylesheet.text)
+    } catch { /* Some sites block individual stylesheets; keep reading the page and available styles. */ }
+  }
+  const metadata = html.replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 12_000)
+  const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 200) || ''
+  const description = html.match(/<meta\b[^>]*name\s*=\s*["']description["'][^>]*content\s*=\s*["']([^"']+)/i)?.[1]?.slice(0, 500) || ''
+  return { url: page.url.href, title, description, pageText: metadata, observedColors: extractObservedColors(styles.join('\n')) }
+}
 
 function makeGeminiVisualInput(prompt, brandAssets = []) {
   const input = [{ type: 'text', text: `${String(prompt || '').trim()}\n\nBrand asset rules: If an attached image is labeled as a logo, use it as the exact brand mark and keep its shape and colors intact. If an image is labeled as a visual reference, use it only as guidance for composition, palette, lighting, and overall style. Do not copy unrelated text or marks from reference images.` }]
@@ -265,6 +364,78 @@ function brandPaletteApi(apiKey) {
         } catch (error) {
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Palette suggestion failed.' }))
+        }
+      })
+    },
+  }
+}
+
+function brandLinkSuggestionApi(apiKey) {
+  return {
+    name: 'brand-link-suggestion-api',
+    configureServer(server) {
+      server.middlewares.use('/api/brand-link-suggest', async (request, response) => {
+        response.setHeader('Content-Type', 'application/json')
+        if (request.method !== 'POST') { response.statusCode = 405; return response.end(JSON.stringify({ error: 'Method not allowed.' })) }
+        if (!apiKey) { response.statusCode = 503; return response.end(JSON.stringify({ error: 'Add GEMINI_API_KEY to .env.local to generate brand suggestions from a link.' })) }
+        try {
+          let rawBody = ''
+          for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 4_000_000) throw new Error('Brand link request is too large.') }
+          const { url: rawUrl, idea = '', researchContext = '', logoImage, referenceImage, template = {} } = JSON.parse(rawBody || '{}')
+          let brandUrl
+          try { brandUrl = new URL(String(rawUrl || '')) } catch { response.statusCode = 400; throw new Error('Enter a valid brand link.') }
+          if (!['http:', 'https:'].includes(brandUrl.protocol) || !brandUrl.hostname.includes('.')) { response.statusCode = 400; throw new Error('Use a public http or https website or social profile link.') }
+          const website = await inspectBrandWebsite(brandUrl)
+          const domain = brandUrl.hostname.replace(/^www\./, '')
+          const prompt = `You are creating a practical brand kit from the ACTUAL public webpage inspection below and optional attached logo/sample images. The page title, description, text, and extracted colors are evidence from the linked site. Use them as the primary source. Do not substitute another company or the campaign template brand. If extracted colors exist, use those exact hex values for the palette (you may choose fewer if fewer than four are available), prioritizing frequent non-neutral colors; do not invent replacement colors. If no extracted colors exist, state that and use attached images if present; otherwise provide a cautious suggested palette clearly described as inferred. Summarize only what the page content supports. Never claim inspection beyond this supplied snapshot and never copy another brand’s design. Return valid JSON only: {"brandName":"...","brandDescription":"one sentence","audienceContext":"one concise audience/region suggestion","visualStyle":"one sentence of original visual direction","brandRead":"one sentence based on page evidence","palette":[{"name":"...","hex":"#RRGGBB","role":"Primary|Secondary|Accent|Background|Text"}]}. Requested URL: ${website.url}. Page title: ${website.title}. Meta description: ${website.description}. Extracted page text: ${website.pageText}. Observed CSS colors and occurrence counts: ${JSON.stringify(website.observedColors)}. User-provided brand context: ${String(idea).slice(0, 500)}. Audience/region context: ${String(researchContext).slice(0, 300)}.`
+          const parts = [{ text: prompt }]
+          for (const [image, label] of [[logoImage, 'brand logo'], [referenceImage, 'sample image']]) {
+            if (!image?.data) continue
+            if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType) || image.data.length > 2_800_000) { response.statusCode = 400; throw new Error(`Use a PNG, JPG, or WEBP ${label} under 2 MB.`) }
+            parts.push({ text: `Attached ${label}; use it as a visual source for the brand kit.` }, { inline_data: { mime_type: image.mimeType, data: image.data } })
+          }
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.25, maxOutputTokens: 700, responseMimeType: 'application/json' } }),
+          })
+          const payload = await upstream.json()
+          if (!upstream.ok) { response.statusCode = upstream.status; throw new Error(payload.error?.message || 'AI could not suggest brand details.') }
+          const rawSuggestion = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim() || '{}'
+          const clean = rawSuggestion.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+          let suggestion
+          try {
+            const start = clean.indexOf('{'); const end = clean.lastIndexOf('}')
+            if (start < 0 || end <= start) throw new Error('Missing JSON object.')
+            const candidate = clean.slice(start, end + 1)
+            try { suggestion = JSON.parse(candidate) }
+            catch { suggestion = JSON.parse(candidate.replace(/("(?:[^"\\]|\\.)*")/gs, (quoted) => quoted.replace(/\r?\n/g, '\\n').replace(/\t/g, '\\t'))) }
+          } catch {
+            const readable = domain.split('.')[0].replace(/[-_]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+            if (website.observedColors.length >= 3) {
+              suggestion = { brandName: website.title.split(/[|–—-]/)[0].trim() || readable, brandDescription: website.description || `Public website for ${domain}; confirm these details.`, audienceContext: '', visualStyle: 'Use the observed website colors and extend them with a consistent, accessible visual system.', brandRead: `Extracted visible color values from the linked website’s page and stylesheets.`, palette: website.observedColors.slice(0, 5).map(({ hex }, index) => ({ name: `Website color ${index + 1}`, hex, role: index === 0 ? 'Primary' : 'Secondary' })) }
+            } else {
+              response.statusCode = 502
+              throw new Error('The page was read, but AI could not return a valid brand kit. Try again or upload a logo/sample image.')
+            }
+          }
+          let palette = (Array.isArray(suggestion.palette) ? suggestion.palette : []).filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '') && typeof color.name === 'string').slice(0, 5).map((color) => ({ name: color.name.slice(0, 40), hex: color.hex.toUpperCase(), role: String(color.role || '').slice(0, 24) }))
+          if (website.observedColors.length >= 3) {
+            const observedHexes = new Set(website.observedColors.map((color) => color.hex))
+            const modelColors = palette.filter((color) => observedHexes.has(color.hex))
+            const exactColors = modelColors.length >= 3 ? modelColors : website.observedColors.slice(0, 5).map(({ hex }, index) => ({ name: palette[index]?.name || `Website color ${index + 1}`, hex, role: palette[index]?.role || (index === 0 ? 'Primary' : 'Secondary') }))
+            palette = exactColors.slice(0, 5)
+          }
+          if (palette.length < 3) throw new Error('The AI brand kit did not include enough valid colors. Try the link again or add a logo.')
+          const result = Object.fromEntries(['brandName', 'brandDescription', 'audienceContext', 'visualStyle', 'brandRead'].map((key) => [key, String(suggestion[key] || '').slice(0, key === 'brandDescription' || key === 'visualStyle' ? 400 : 240)]))
+          result.palette = palette
+          result.audienceFit = String(suggestion.audienceContext || '').slice(0, 240)
+          result.source = website.observedColors.length >= 3 ? 'website-css' : 'website-content'
+          result.observedColors = website.observedColors
+          response.statusCode = 200
+          response.end(JSON.stringify(result))
+        } catch (error) {
+          if (!response.statusCode || response.statusCode < 400) response.statusCode = 500
+          response.end(JSON.stringify({ error: error.message || 'Could not suggest brand details.' }))
         }
       })
     },
@@ -752,6 +923,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
+    server: { host: '::', port: 5173, strictPort: true },
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
   }
 })
