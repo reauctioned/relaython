@@ -658,7 +658,7 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
             if (includeInstagram && !instagramIntegrationEnabled) return sendJson(503, { error: 'Instagram connection is temporarily disabled. Connect Facebook Pages for this showcase.' })
             oauthStates.set(state, { issuedAt: Date.now(), includeInstagram })
             const authorize = new URL(`https://www.facebook.com/${graphVersion}/dialog/oauth`)
-            const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts']
+            const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'read_insights']
             if (includeInstagram) scopes.push('instagram_basic', 'instagram_content_publish')
             if (enableEngagementScopes) scopes.push('pages_read_user_content', 'pages_manage_engagement')
             authorize.search = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, state, response_type: 'code', scope: scopes.join(',') }).toString()
@@ -746,6 +746,44 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
               ? posts.filter((post) => post.id).map((post) => ({ id: post.id, postId: post.id, commentId: post.id, postMessage: post.message || 'Page tag', postUrl: post.permalink_url || '', source, author: post.from?.name || 'Facebook user', message: post.message || '', createdAt: post.created_time || '' }))
               : posts.flatMap((post) => (post.comments?.data || []).filter((comment) => comment.id && comment.can_comment !== false).map((comment) => ({ id: comment.id, postId: post.id, commentId: comment.id, postMessage: post.message || 'Facebook post', postUrl: post.permalink_url || '', source, author: comment.from?.name || 'Facebook user', message: comment.message || '', createdAt: comment.created_time || '' })))
             return sendJson(200, { pageId, pageName: page.name, source, items })
+          }
+          if (url.pathname === '/api/meta/insights' && request.method === 'GET') {
+            if (!configured || !userAccessToken) return sendJson(401, { error: 'Connect Facebook and grant read_insights to load post performance.' })
+            const pageId = url.searchParams.get('pageId') || ''
+            const postIds = [...new Set((url.searchParams.get('postIds') || '').split(',').filter((id) => /^[0-9_]{1,80}$/.test(id)))].slice(0, 12)
+            const page = pages.get(pageId)
+            if (!page) return sendJson(403, { error: 'Choose a Facebook Page connected to this workspace.' })
+            if (!postIds.length) return sendJson(400, { error: 'No valid published post IDs were provided.' })
+            const graphGet = async (path, params = {}) => {
+              const endpoint = new URL(`https://graph.facebook.com/${graphVersion}/${path}`)
+              endpoint.search = new URLSearchParams({ ...params, access_token: page.accessToken, appsecret_proof: appSecretProof(page.accessToken) }).toString()
+              const result = await fetch(endpoint, { signal: AbortSignal.timeout(12000) })
+              const payload = await result.json()
+              if (!result.ok) throw new Error(payload.error?.message || 'Meta could not load this post.')
+              return payload
+            }
+            const posts = await Promise.all(postIds.map(async (postId) => {
+              try {
+                const post = await graphGet(encodeURIComponent(postId), { fields: 'id,shares,likes.limit(0).summary(true),comments.limit(0).summary(true),reactions.limit(0).summary(true)' })
+                let insights = { data: [] }
+                let insightsError = ''
+                  try { insights = await graphGet(`${encodeURIComponent(postId)}/insights`, { metric: 'post_media_view,post_total_media_view_unique', period: 'lifetime' }) }
+                catch (error) { insightsError = error.message || 'View metrics are unavailable.' }
+                const metrics = new Map((insights.data || []).map((metric) => [metric.name, Array.isArray(metric.values) ? metric.values[0]?.value : null]))
+                const numberOrNull = (value) => Number.isFinite(Number(value)) ? Number(value) : null
+                return {
+                  postId,
+                  views: numberOrNull(metrics.get('post_media_view')) ?? numberOrNull(metrics.get('post_total_media_view_unique')),
+                  reactions: Number(post.reactions?.summary?.total_count ?? post.likes?.summary?.total_count ?? 0),
+                  comments: Number(post.comments?.summary?.total_count ?? 0),
+                  shares: Number(post.shares?.count ?? 0),
+                  ...(insightsError ? { error: insightsError } : {}),
+                }
+              } catch (error) {
+                return { postId, views: null, reactions: null, comments: null, shares: null, error: error.message || 'Post metrics are unavailable.' }
+              }
+            }))
+            return sendJson(200, { pageId, pageName: page.name, fetchedAt: new Date().toISOString(), posts })
           }
           if (url.pathname === '/api/meta/reply' && request.method === 'POST') {
             if (!configured || !userAccessToken) return sendJson(401, { error: 'Connect a Facebook Page before scheduling replies.' })
@@ -920,10 +958,145 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
   }
 }
 
+function youtubeApi({ clientId, clientSecret, redirectUri }) {
+  const configured = Boolean(clientId && clientSecret && redirectUri)
+  const states = new Map()
+  let accessToken = ''
+  let refreshToken = ''
+  let accessTokenExpiresAt = 0
+  let accountEmail = ''
+  let connectionIssue = ''
+  const callbackPath = '/api/youtube/callback'
+
+  const getAccessToken = async () => {
+    if (!refreshToken) throw new Error('Connect a YouTube account in Social Accounts first.')
+    if (accessToken && Date.now() < accessTokenExpiresAt - 60_000) return accessToken
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
+    })
+    const result = await response.json()
+    if (!response.ok || !result.access_token) throw new Error(result.error_description || 'Google could not refresh YouTube access. Reconnect the account.')
+    accessToken = result.access_token
+    accessTokenExpiresAt = Date.now() + Number(result.expires_in || 3600) * 1000
+    return accessToken
+  }
+
+  return {
+    name: 'youtube-api',
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        if (!request.url?.startsWith('/api/youtube/')) return next()
+        response.setHeader('Cache-Control', 'no-store')
+        response.setHeader('X-Content-Type-Options', 'nosniff')
+        const sendJson = (status, data) => {
+          response.statusCode = status
+          response.setHeader('Content-Type', 'application/json')
+          response.end(JSON.stringify(data))
+        }
+        const redirect = (path) => {
+          response.statusCode = 302
+          response.setHeader('Location', path)
+          response.end()
+        }
+        try {
+          const url = new URL(request.url, 'http://localhost')
+          if (url.pathname === '/api/youtube/status' && request.method === 'GET') {
+            return sendJson(200, { configured, connected: Boolean(refreshToken), accountEmail, connectionIssue })
+          }
+          if (url.pathname === '/api/youtube/connect' && request.method === 'GET') {
+            if (!configured) return sendJson(503, { error: 'Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI to .env.local, then restart Vite.' })
+            const state = randomBytes(24).toString('hex')
+            states.set(state, Date.now())
+            const authorize = new URL('https://accounts.google.com/o/oauth2/v2/auth')
+            authorize.search = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email https://www.googleapis.com/auth/youtube.upload', access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state }).toString()
+            response.statusCode = 302
+            response.setHeader('Location', authorize.toString())
+            return response.end()
+          }
+          if (url.pathname === callbackPath && request.method === 'GET') {
+            if (url.searchParams.has('error')) {
+              connectionIssue = 'Google sign-in was canceled or denied.'
+              return redirect('/?youtube=denied')
+            }
+            const state = url.searchParams.get('state') || ''
+            const issuedAt = states.get(state)
+            states.delete(state)
+            if (!issuedAt || Date.now() - issuedAt > 10 * 60 * 1000) return redirect('/?youtube=invalid-state')
+            const code = url.searchParams.get('code')
+            if (!code || !configured) return redirect('/?youtube=connect-failed')
+            const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+            })
+            const tokens = await tokenResponse.json()
+            if (!tokenResponse.ok || !tokens.access_token) throw new Error(tokens.error_description || 'Google could not complete sign-in.')
+            accessToken = tokens.access_token
+            accessTokenExpiresAt = Date.now() + Number(tokens.expires_in || 3600) * 1000
+            if (tokens.refresh_token) refreshToken = tokens.refresh_token
+            if (!refreshToken) throw new Error('Google did not return a refresh token. Reconnect and approve offline access.')
+            const profileResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', { headers: { Authorization: `Bearer ${accessToken}` } })
+            const profile = await profileResponse.json()
+            if (profileResponse.ok) accountEmail = profile.email || ''
+            connectionIssue = ''
+            return redirect('/?youtube=connected')
+          }
+          if (url.pathname === '/api/youtube/disconnect' && request.method === 'POST') {
+            if (refreshToken) fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refreshToken)}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }).catch(() => {})
+            accessToken = ''; refreshToken = ''; accessTokenExpiresAt = 0; accountEmail = ''; connectionIssue = ''
+            return sendJson(200, { connected: false })
+          }
+          if (url.pathname === '/api/youtube/publish-video' && request.method === 'POST') {
+            const token = await getAccessToken()
+            const mimeType = request.headers['content-type'] || ''
+            if (!mimeType.startsWith('video/')) return sendJson(415, { error: 'YouTube publishing requires a video file.' })
+            const chunks = []
+            let size = 0
+            for await (const chunk of request) {
+              size += chunk.length
+              if (size > 256 * 1024 * 1024) throw new Error('Video exceeds the 256 MB local upload limit. Use a smaller short-form video.')
+              chunks.push(chunk)
+            }
+            if (!size) return sendJson(400, { error: 'The video file is empty.' })
+            const title = (url.searchParams.get('title') || 'Campaign video').trim().slice(0, 100)
+            const description = (url.searchParams.get('description') || '').trim().slice(0, 5000)
+            const metadata = { snippet: { title, description }, status: { privacyStatus: 'public' } }
+            const initResponse = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mimeType, 'X-Upload-Content-Length': String(size) },
+              body: JSON.stringify(metadata),
+            })
+            const uploadUrl = initResponse.headers.get('location')
+            if (!initResponse.ok || !uploadUrl) {
+              const errorBody = await initResponse.json().catch(() => ({}))
+              throw new Error(errorBody.error?.message || 'YouTube could not start the video upload.')
+            }
+            const uploadResponse = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': mimeType, 'Content-Length': String(size) }, body: Buffer.concat(chunks) })
+            const uploaded = await uploadResponse.json()
+            if (!uploadResponse.ok || !uploaded.id) throw new Error(uploaded.error?.message || 'YouTube could not publish the video.')
+            return sendJson(200, { id: uploaded.id, accountName: accountEmail || 'YouTube channel', permalinkUrl: `https://www.youtube.com/watch?v=${uploaded.id}`, publishedAt: new Date().toISOString() })
+          }
+          return sendJson(404, { error: 'Unknown YouTube API endpoint.' })
+        } catch (error) {
+          if (!response.headersSent) {
+            if (request.url?.startsWith(callbackPath)) {
+              connectionIssue = error.message || 'Google could not finish connecting YouTube.'
+              return redirect('/?youtube=connect-failed')
+            }
+            sendJson(error.message?.includes('256 MB') ? 413 : 500, { error: error.message || 'YouTube request failed.' })
+          }
+        }
+      })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
     server: { host: '::', port: 5173, strictPort: true },
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' })],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' }), youtubeApi({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI || 'http://localhost:5173/api/youtube/callback' })],
   }
 })

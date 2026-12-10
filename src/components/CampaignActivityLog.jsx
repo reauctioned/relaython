@@ -9,6 +9,7 @@ const CHANNEL_LABELS = {
   'image-post': 'Image post',
   'facebook-image': 'Facebook image',
   facebook: 'Facebook Page',
+  youtube: 'YouTube',
   instagram: 'Instagram Reel',
 };
 
