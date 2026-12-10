@@ -37,7 +37,7 @@ function ideaBoardApi(apiKey) {
             rawBody += chunk
             if (rawBody.length > 30_000) throw new Error('Request is too large.')
           }
-          const { prompt, template, history = [], maxOutputTokens = 900, generationMode = 'video' } = JSON.parse(rawBody || '{}')
+          const { prompt, template, inspirationReferences: providedInspirationReferences, history = [], maxOutputTokens = 900, generationMode = 'video' } = JSON.parse(rawBody || '{}')
           if (!prompt?.trim()) {
             response.statusCode = 400
             throw new Error('Add a short campaign idea before generating a script.')
@@ -49,8 +49,15 @@ function ideaBoardApi(apiKey) {
             const angle = template.trendAngles[keyword]
             return typeof angle === 'string' && angle.trim() ? `${keyword}: ${angle.trim().slice(0, 300)}` : null
           }).filter(Boolean) : []
-          const inspirationReferences = Array.isArray(template?.inspirationReferences) ? template.inspirationReferences
-            .filter((reference) => reference && reference.included !== false && typeof reference.url === 'string')
+          const inspirationSource = Array.isArray(providedInspirationReferences) ? providedInspirationReferences : template?.inspirationReferences
+          const inspirationReferences = Array.isArray(inspirationSource) ? inspirationSource
+            .filter((reference) => {
+              if (!reference || reference.included === false || typeof reference.url !== 'string') return false
+              const rawInfluence = Number(reference.influence)
+              const influence = Number.isFinite(rawInfluence) ? Math.max(0, Math.min(100, rawInfluence)) : 50
+              const elements = Array.isArray(reference.elements) ? reference.elements : ['visual-style']
+              return influence > 0 && elements.length > 0
+            })
             .slice(0, 20)
             .map((reference, index) => {
               const elements = Array.isArray(reference.elements) ? reference.elements.filter((item) => typeof item === 'string').slice(0, 8) : ['visual-style']
@@ -58,8 +65,7 @@ function ideaBoardApi(apiKey) {
               const rawInfluence = Number(reference.influence)
               const influence = Number.isFinite(rawInfluence) ? Math.max(0, Math.min(100, rawInfluence)) : 50
               return `#${index + 1} ${String(reference.label || 'Creative reference').slice(0, 100)} (${priority} priority, ${influence}% influence); elements: ${elements.length ? elements.join(', ') : 'none selected'}; notes: ${String(reference.notes || 'None').slice(0, 600)}; link: ${reference.url.slice(0, 500)}`
-            })
-            .filter((line) => !line.includes('0% influence') && !line.includes('elements: none selected')) : []
+            }) : []
           const imageMode = generationMode === 'image'
           const systemPrompt = [
             imageMode ? 'You are the visual concept writer for Technergy campaign images.' : 'You are the short-form video scriptwriter for Technergy campaigns.',
@@ -70,7 +76,7 @@ function ideaBoardApi(apiKey) {
             `Voice: ${style.voice || 'Clear, human, specific.'}; visual style: ${style.visualStyle || 'Not specified'}; preferred phrases: ${style.preferredPhrases || 'None'}; avoid: ${style.avoidList || 'None'}; colors: ${style.colorCues || 'None'}.`,
             `Optional trend keywords selected by the user: ${trendKeywords.length ? trendKeywords.join(', ') : 'None'}. Use only when relevant to the campaign and audience; do not force a trend, invent popularity statistics, or make unsupported claims.`,
             `User-provided brand response angles for selected trends: ${trendAngles.length ? trendAngles.join(' | ') : 'None'}. Treat these as optional creative direction, keep the brand voice intact, and do not imply sponsorship, endorsement, or affiliation with referenced properties or people.`,
-            `User-selected creative references and weighting: ${inspirationReferences.length ? inspirationReferences.join('\n') : 'None active'}. Follow higher priorities before lower priorities and use each influence percentage as the approximate share of creative direction from that reference. Borrow only the selected elements and the user notes; adapt them into original work, never copy a reference post, character, logo, or distinctive execution. Preserve the campaign template brand identity and do not imply endorsement or affiliation.`,
+            `User-selected creative references and weighting: ${inspirationReferences.length ? inspirationReferences.join('\n') : 'None active'}. Reference #1 is the highest-priority inspiration, followed by #2 and so on; use the percentage as the approximate strength of each reference's contribution, with 0% excluded. Borrow only the selected elements and notes. Adapt these into original work, never copy a reference post, character, logo, or distinctive execution. Preserve the campaign template brand identity and do not imply endorsement or affiliation.`,
           ].join('\n')
           const contents = [
             ...history.slice(-8).map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
@@ -126,7 +132,32 @@ function inspirationSuggestionApi(apiKey) {
           if (!upstream.ok) { response.statusCode = upstream.status; throw new Error(payload.error?.message || 'AI could not suggest inspiration details.') }
           const rawSuggestion = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim() || '{}'
           const cleanJson = rawSuggestion.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
-          const suggestion = JSON.parse(cleanJson)
+          let suggestion
+          try {
+            const start = cleanJson.indexOf('{')
+            const end = cleanJson.lastIndexOf('}')
+            if (start < 0 || end <= start) throw new Error('Missing JSON object.')
+            const candidate = cleanJson.slice(start, end + 1)
+            try { suggestion = JSON.parse(candidate) }
+            catch {
+              // Recover newlines and tabs embedded in quoted model strings.
+              const repaired = candidate.replace(/("(?:[^"\\]|\\.)*")/gs, (quoted) => quoted.replace(/\r?\n/g, '\\n').replace(/\t/g, '\\t'))
+              suggestion = JSON.parse(repaired)
+            }
+          } catch {
+            // Keep link entry usable when the model emits malformed JSON.
+            const socialHosts = new Set(['x.com', 'twitter.com', 'instagram.com', 'facebook.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'linkedin.com'])
+            const firstPathPart = (referenceUrl.pathname.split('/').filter(Boolean)[0] || '').replace(/^@/, '')
+            const sourceName = socialHosts.has(domain) && firstPathPart
+              ? firstPathPart
+              : domain.split('.')[0].replace(/[-_]+/g, ' ')
+            const readableName = sourceName.replace(/\b\w/g, (letter) => letter.toUpperCase()) || domain
+            suggestion = {
+              name: readableName,
+              notes: `AI could not read its structured suggestion, so this is a neutral starting point: review the linked ${domain} reference and choose one distinctive visual or storytelling detail to adapt while keeping this campaign's own brand identity.`,
+              elements: ['visual-style', 'storytelling'],
+            }
+          }
           const allowedElements = new Set(['visual-style', 'colors', 'composition', 'typography', 'tone', 'pacing', 'storytelling', 'concept'])
           const result = {
             name: String(suggestion.name || domain).slice(0, 100),

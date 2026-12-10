@@ -807,11 +807,14 @@ export default function App() {
               </div>
             )}
 
-            {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onContinue={() => {
+            {workspaceTab === 'ideas' && <IdeaBoard template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenInspiration={() => setWorkspaceTab('inspiration')} onContinue={() => {
               if (selectedTemplate.ideaBoard?.generationMode === 'image') {
                 updateSelectedTemplate({ imageSettings: { ...selectedTemplate.imageSettings, prompt: selectedTemplate.ideaBoard?.script || selectedTemplate.imageSettings?.prompt || '' } });
                 setWorkspaceTab('image');
-              } else setWorkspaceTab('video');
+              } else {
+                updateSelectedTemplate({ videoSettings: { ...selectedTemplate.videoSettings, visualPrompt: selectedTemplate.ideaBoard?.script || selectedTemplate.videoSettings?.visualPrompt || '' } });
+                setWorkspaceTab('video');
+              }
             }} />}
 
             {workspaceTab === 'trends' && <TrendRadar template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenIdeas={() => setWorkspaceTab('ideas')} />}
