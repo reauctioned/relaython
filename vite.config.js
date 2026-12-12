@@ -616,6 +616,154 @@ function trendDiscoveryApi() {
   }
 }
 
+function apifyInsightsApi(apiToken) {
+  const actorId = 'apify~facebook-posts-scraper';
+  const cache = new Map();
+  const inFlight = new Map();
+  const cacheDurationMs = 10 * 60 * 1000;
+  const canonicalFacebookUrl = (rawUrl) => {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^(www|m)\./, '');
+    if (!['facebook.com', 'fb.com'].includes(host) && !host.endsWith('.facebook.com')) return null;
+    if (!parsed.pathname || parsed.pathname === '/') return null;
+    parsed.hash = '';
+    parsed.search = '';
+    parsed.hostname = host;
+    parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    return parsed.toString().replace(/\/$/, '').toLowerCase();
+  };
+  const countValue = (...values) => {
+    for (const value of values) {
+      if (value === null || value === undefined || value === '') continue;
+      const parsed = Number(value);
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+    return null;
+  };
+
+  return {
+    name: 'apify-competitor-insights-api',
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        if (!request.url?.startsWith('/api/apify/')) return next();
+        response.setHeader('Cache-Control', 'no-store');
+        response.setHeader('X-Content-Type-Options', 'nosniff');
+        const sendJson = (status, data) => {
+          response.statusCode = status;
+          response.setHeader('Content-Type', 'application/json');
+          response.end(JSON.stringify(data));
+        };
+        try {
+          const url = new URL(request.url, 'http://localhost');
+          if (url.pathname === '/api/apify/status' && request.method === 'GET') {
+            return sendJson(200, { configured: Boolean(apiToken), actorId: 'apify/facebook-posts-scraper' });
+          }
+          if (url.pathname !== '/api/apify/competitor-posts') return sendJson(404, { error: 'Unknown Apify endpoint.' });
+          if (request.method !== 'POST') return sendJson(405, { error: 'Method not allowed.' });
+          if (!apiToken) return sendJson(503, { error: 'Add APIFY_API_TOKEN to .env.local and restart Vite to enable competitor post metrics.' });
+
+          let rawBody = '';
+          for await (const chunk of request) {
+            rawBody += chunk;
+            if (rawBody.length > 20_000) return sendJson(413, { error: 'Competitor reference request is too large.' });
+          }
+          const body = JSON.parse(rawBody || '{}');
+          const submitted = Array.isArray(body.references) ? body.references.slice(0, 50) : [];
+          const supported = [];
+          const unsupportedReferences = [];
+          for (const reference of submitted) {
+            try {
+              const normalizedUrl = canonicalFacebookUrl(String(reference?.url || ''));
+              if (!normalizedUrl) throw new Error('Only public Facebook Page links are supported by this scraper.');
+              if (!supported.some((item) => item.normalizedUrl === normalizedUrl)) supported.push({ id: String(reference.id || ''), label: String(reference.label || 'Facebook Page').slice(0, 100), url: normalizedUrl, normalizedUrl });
+            } catch (error) {
+              unsupportedReferences.push({ id: String(reference?.id || ''), label: String(reference?.label || reference?.url || 'Reference').slice(0, 100), reason: error.message || 'Invalid public Facebook Page URL.' });
+            }
+          }
+          if (!supported.length) return sendJson(400, { error: 'Add at least one active public Facebook Page link to Inspiration Tracker.', unsupportedReferences });
+          const omittedReferences = supported.splice(5);
+          const cacheKey = supported.map((item) => item.normalizedUrl).sort().join('|');
+          let rawItems;
+          let fetchedAt;
+          let cached = false;
+          const cachedResult = !body.force ? cache.get(cacheKey) : null;
+          if (cachedResult && Date.now() - cachedResult.fetchedAt < cacheDurationMs) {
+            rawItems = cachedResult.items;
+            fetchedAt = new Date(cachedResult.fetchedAt).toISOString();
+            cached = true;
+          } else if (inFlight.has(cacheKey)) {
+            const result = await inFlight.get(cacheKey);
+            rawItems = result.items;
+            fetchedAt = new Date(result.fetchedAt).toISOString();
+            cached = true;
+          } else {
+            const runPromise = (async () => {
+              const actorUrl = new URL(`https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items`);
+              actorUrl.searchParams.set('timeout', '180');
+              actorUrl.searchParams.set('format', 'json');
+              actorUrl.searchParams.set('clean', 'true');
+              actorUrl.searchParams.set('limit', '250');
+              const actorResponse = await fetch(actorUrl, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ startUrls: supported.map((item) => ({ url: item.url })), resultsLimit: 10, captionText: false }),
+                signal: AbortSignal.timeout(190_000),
+              });
+              const actorPayload = await actorResponse.json().catch(() => ({}));
+              if (!actorResponse.ok) throw new Error(actorPayload.error?.message || actorPayload.message || `Apify request failed with HTTP ${actorResponse.status}.`);
+              if (!Array.isArray(actorPayload)) throw new Error(actorPayload.error?.message || actorPayload.message || 'Apify returned an unexpected dataset format.');
+              const result = { items: actorPayload, fetchedAt: Date.now() };
+              cache.set(cacheKey, result);
+              return result;
+            })();
+            inFlight.set(cacheKey, runPromise);
+            try {
+              const result = await runPromise;
+              rawItems = result.items;
+              fetchedAt = new Date(result.fetchedAt).toISOString();
+            } finally {
+              inFlight.delete(cacheKey);
+            }
+          }
+
+          const referenceByUrl = new Map(supported.map((reference) => [reference.normalizedUrl, reference]));
+          const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          const referenceByName = new Map(supported.map((reference) => [normalizeName(reference.label), reference]).filter(([name]) => name));
+          const posts = rawItems.map((item, index) => {
+            const sourceUrl = [item.inputUrl, item.facebookUrl, item.user?.profileUrl].map((value) => {
+              try { return canonicalFacebookUrl(value); } catch { return null; }
+            }).find((value) => value && referenceByUrl.has(value));
+            const pageName = typeof item.pageName === 'string' ? item.pageName : item.pageName?.name || item.user?.name || '';
+            const sourceReference = referenceByUrl.get(sourceUrl)
+              || referenceByName.get(normalizeName(pageName))
+              || null;
+            const media = Array.isArray(item.media) ? item.media : [];
+            return {
+              id: String(item.postId || item.id || `${sourceUrl || 'competitor'}-${index}`),
+              postUrl: String(item.topLevelUrl || item.url || ''),
+              pageName: String(pageName || sourceReference?.label || 'Facebook Page'),
+              sourceReferenceId: sourceReference?.id || '',
+              sourceReferenceName: sourceReference?.label || String(item.pageName || item.user?.name || 'Facebook Page'),
+              caption: String(item.text || item.caption || '').slice(0, 1600),
+              publishedAt: String(item.time || item.timeCreated || (item.timestamp ? new Date(Number(item.timestamp) * 1000).toISOString() : '')),
+              views: countValue(item.viewsCount, item.videoPostViewCount, item.liveViewerCount),
+              reactions: countValue(item.topReactionsCount, item.likes, item.reactionLikeCount),
+              comments: countValue(item.commentsCount, item.comments),
+              shares: countValue(item.sharesCount, item.shares),
+              isVideo: Boolean(item.isVideo || item.viewsCount != null || item.videoPostViewCount != null || media.some((entry) => /video/i.test(`${entry?.__typename || ''} ${entry?.type || ''}`))),
+              thumbnailUrl: String(media.find((entry) => entry?.thumbnail)?.thumbnail || ''),
+            };
+          }).sort((a, b) => (b.views ?? -1) - (a.views ?? -1) || ((b.reactions || 0) + (b.comments || 0) + (b.shares || 0)) - ((a.reactions || 0) + (a.comments || 0) + (a.shares || 0)));
+          return sendJson(200, { actorId: 'apify/facebook-posts-scraper', fetchedAt, cached, referencesScanned: supported.map(({ id, label, url }) => ({ id, label, url })), omittedReferences: omittedReferences.map(({ id, label }) => ({ id, label, reason: 'The Facebook scraper accepts up to five pages per run.' })), unsupportedReferences, posts });
+        } catch (error) {
+          const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError';
+          return sendJson(timedOut ? 504 : 502, { error: timedOut ? 'Apify took too long to finish. Try again with fewer Facebook Pages.' : error.message || 'Could not load competitor posts from Apify.' });
+        }
+      });
+    },
+  };
+}
+
 function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }) {
   const graphVersion = 'v27.0'
   const oauthStates = new Map()
@@ -1097,6 +1245,6 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
     server: { host: '::', port: 5173, strictPort: true },
-    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' }), youtubeApi({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI || 'http://localhost:5173/api/youtube/callback' })],
+    plugins: [react(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), apifyInsightsApi(env.APIFY_API_TOKEN), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' }), youtubeApi({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI || 'http://localhost:5173/api/youtube/callback' })],
   }
 })

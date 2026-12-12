@@ -259,6 +259,10 @@ async function publishScheduledMedia(template, job, slotAt, mediaType) {
     scheduledFor: slotAt,
     mediaType,
     mediaId: job.id || job.assetId,
+    title: template.title,
+    caption: template.postCaption || '',
+    trendKeywords: [...(template.trendKeywords || [])],
+    inspirationReferences: (template.inspirationReferences || []).filter((reference) => reference.included !== false).map(({ id, label, url, priority, influence, elements }) => ({ id, label, url, priority, influence, elements })),
     error: failed.map((item) => `${item.accountName}: ${item.error}`).join(' · '),
   };
 }
