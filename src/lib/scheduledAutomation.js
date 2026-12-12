@@ -55,7 +55,11 @@ function appendAutomation(template, ...events) {
 
 function pickCaption(script, fallback) {
   const found = script.match(/(?:social\s+)?(?:post\s+)?caption\s*[:\-]\s*([\s\S]*?)(?=\n\s*(?:hashtags?|call\s+to\s+action|cta)\s*[:\-]|$)/i)?.[1]?.trim();
-  return (found || fallback || '').slice(0, 2200);
+  const separateHashtags = script.match(/hashtags?\s*[:\-]\s*([^\n]+)/i)?.[1] || '';
+  const caption = found || fallback || '';
+  const hashtags = [...new Set([...(caption.match(/#[\w]+/g) || []), ...(separateHashtags.match(/#[\w]+/g) || [])])];
+  const text = caption.replace(/#[\w]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return [text, hashtags.join(' ')].filter(Boolean).join('\n\n').slice(0, 2200);
 }
 
 async function readJson(response) {
@@ -115,14 +119,15 @@ async function prepareCampaign(template, slotAt, onProgress) {
     `Use these current search trends only as optional references and only when they are relevant: ${trendKeywords.join(', ') || 'No suitable trend references.'}`,
     imageCampaign
       ? 'Create a polished social image concept. Return a short concept title, a detailed ready-to-use image generation prompt, and a separate publish-ready social caption. Describe composition, subject, lighting, and mood; avoid long text rendered inside the image. Do not invent facts, trend statistics, or brand claims.'
-      : 'Write a brand-safe 8-second social video script with a concise hook and a separate, publish-ready social caption. Do not invent facts, trend statistics, or brand claims.',
+      : 'Write a brand-safe short-form social video script with a concise hook and a separate, publish-ready social caption. Do not invent facts, trend statistics, or brand claims.',
+    `Write one polished, natural caption in the brand voice. Use trend keywords only as inspiration when they clearly fit this campaign: never paste a raw search query, list keywords, or write phrases such as “Timely reference.” Turn a relevant topic into a concise, readable hashtag (for example, “car accident lawyer near me” may become #CarAccidentLawyer); skip any trend that does not fit. Finish the caption with 2–4 relevant hashtags. Include the complete caption and hashtags under one “Caption:” label.`,
   ].join('\n');
   let scriptResult;
   if (localSampleImage || localSampleVideo) {
-    const trendCue = trendKeywords[0] ? `Timely reference: ${trendKeywords[0]}.` : '';
+    const sampleTag = String(template.title || 'Technergy').replace(/[^a-z0-9]/gi, '').slice(0, 24) || 'Technergy';
     scriptResult = { text: imageCampaign
-      ? `Concept: ${template.title} campaign sample\nImage prompt: A clean social campaign visual about ${template.description || template.title}, with ${trendCue} a clear focal point, balanced composition, and the selected brand colors.\nCaption: A fresh idea from ${template.title}. ${trendCue} Explore more with us.`
-      : `Hook: ${template.title} in a fresh new light.\nVisual: A short branded motion sample about ${template.description || template.title}. ${trendCue}\nCaption: Discover a fresh idea from ${template.title}. ${trendCue} Follow along for more.`, model: 'local-sample-draft', usage: null };
+      ? `Concept: ${template.title} campaign sample\nImage prompt: A clean social campaign visual about ${template.description || template.title}, with a clear focal point, balanced composition, and the selected brand colors.\nCaption: A fresh idea from ${template.title}. Explore what makes this story worth sharing. #${sampleTag} #FreshIdeas`
+      : `Hook: ${template.title} in a fresh new light.\nVisual: A short branded motion sample about ${template.description || template.title}.\nCaption: Discover a fresh idea from ${template.title}. Follow along for more. #${sampleTag} #FreshIdeas`, model: 'local-sample-draft', usage: null };
   } else {
     const scriptResponse = await fetch('/api/idea-board', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
