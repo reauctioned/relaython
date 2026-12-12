@@ -618,7 +618,9 @@ function trendDiscoveryApi() {
 
 function apifyInsightsApi(apiToken) {
   const actorId = 'apify~facebook-posts-scraper';
+  const commentsActorId = 'apify~facebook-comments-scraper';
   const cache = new Map();
+  const commentsCache = new Map();
   const inFlight = new Map();
   const cacheDurationMs = 10 * 60 * 1000;
   const canonicalFacebookUrl = (rawUrl) => {
@@ -658,7 +660,7 @@ function apifyInsightsApi(apiToken) {
           if (url.pathname === '/api/apify/status' && request.method === 'GET') {
             return sendJson(200, { configured: Boolean(apiToken), actorId: 'apify/facebook-posts-scraper' });
           }
-          if (url.pathname !== '/api/apify/competitor-posts') return sendJson(404, { error: 'Unknown Apify endpoint.' });
+          if (!['/api/apify/competitor-posts', '/api/apify/page-comments'].includes(url.pathname)) return sendJson(404, { error: 'Unknown Apify endpoint.' });
           if (request.method !== 'POST') return sendJson(405, { error: 'Method not allowed.' });
           if (!apiToken) return sendJson(503, { error: 'Add APIFY_API_TOKEN to .env.local and restart Vite to enable competitor post metrics.' });
 
@@ -668,6 +670,38 @@ function apifyInsightsApi(apiToken) {
             if (rawBody.length > 20_000) return sendJson(413, { error: 'Competitor reference request is too large.' });
           }
           const body = JSON.parse(rawBody || '{}');
+          if (url.pathname === '/api/apify/page-comments') {
+            const pageUrl = canonicalFacebookUrl(String(body.pageUrl || ''));
+            if (!pageUrl || /\/(posts|reel|videos|photos)\//i.test(new URL(pageUrl).pathname)) return sendJson(400, { error: 'Provide a public Facebook Page URL for your campaign.' });
+            const cacheKey = pageUrl;
+            const cachedComments = !body.force ? commentsCache.get(cacheKey) : null;
+            if (cachedComments && Date.now() - cachedComments.fetchedAt < cacheDurationMs) return sendJson(200, { ...cachedComments.result, fetchedAt: new Date(cachedComments.fetchedAt).toISOString(), cached: true });
+            const actorResponse = await fetch(`https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?timeout=180&format=json&clean=true&limit=50`, {
+              method: 'POST', headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ startUrls: [{ url: pageUrl }], resultsLimit: 10, captionText: false }), signal: AbortSignal.timeout(190_000),
+            });
+            const actorPosts = await actorResponse.json().catch(() => ({}));
+            if (!actorResponse.ok || !Array.isArray(actorPosts)) throw new Error(actorPosts.error?.message || actorPosts.message || `Apify could not load campaign posts (HTTP ${actorResponse.status}).`);
+            const postUrls = [...new Set(actorPosts.map((post) => String(post.topLevelUrl || post.url || '')).filter((value) => /^https?:\/\/(www\.)?facebook\.com\//i.test(value)))].slice(0, 10);
+            if (!postUrls.length) return sendJson(200, { comments: [], postCount: 0, fetchedAt: new Date().toISOString(), cached: false });
+            const commentsResponse = await fetch(`https://api.apify.com/v2/acts/${commentsActorId}/run-sync-get-dataset-items?timeout=180&format=json&clean=true&limit=250`, {
+              method: 'POST', headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ startUrls: postUrls.map((postUrl) => ({ url: postUrl })), resultsLimit: 100, includeNestedComments: true, viewOption: 'RANKED_UNFILTERED' }), signal: AbortSignal.timeout(190_000),
+            });
+            const commentItems = await commentsResponse.json().catch(() => ({}));
+            if (!commentsResponse.ok || !Array.isArray(commentItems)) throw new Error(commentItems.error?.message || commentItems.message || `Apify could not load public comments (HTTP ${commentsResponse.status}).`);
+            const comments = commentItems.map((item, index) => ({
+              id: String(item.commentId || item.id || `${item.facebookUrl || pageUrl}-${index}`),
+              commentId: String(item.commentId || item.id || ''), postUrl: String(item.facebookUrl || ''), commentUrl: String(item.commentUrl || ''),
+              postMessage: String(item.postTitle || item.postDescription || ''), message: String(item.text || ''),
+              author: String(item.profileName || item.name || item.author?.name || 'Facebook user'),
+              createdAt: String(item.date || ''), likes: Number(item.likesCount) || 0, threadingDepth: Number(item.threadingDepth) || 0,
+              source: 'apify',
+            })).filter((item) => item.message.trim());
+            const result = { comments, postCount: postUrls.length };
+            commentsCache.set(cacheKey, { result, fetchedAt: Date.now() });
+            return sendJson(200, { ...result, fetchedAt: new Date().toISOString(), cached: false });
+          }
           const submitted = Array.isArray(body.references) ? body.references.slice(0, 50) : [];
           const supported = [];
           const unsupportedReferences = [];
@@ -742,6 +776,7 @@ function apifyInsightsApi(apiToken) {
               id: String(item.postId || item.id || `${sourceUrl || 'competitor'}-${index}`),
               postUrl: String(item.topLevelUrl || item.url || ''),
               pageName: String(pageName || sourceReference?.label || 'Facebook Page'),
+              pageId: String(item.facebookId || item.user?.id || ''),
               sourceReferenceId: sourceReference?.id || '',
               sourceReferenceName: sourceReference?.label || String(item.pageName || item.user?.name || 'Facebook Page'),
               caption: String(item.text || item.caption || '').slice(0, 1600),
@@ -806,9 +841,9 @@ function metaSocialApi({ appId, appSecret, redirectUri, enableEngagementScopes }
             if (includeInstagram && !instagramIntegrationEnabled) return sendJson(503, { error: 'Instagram connection is temporarily disabled. Connect Facebook Pages for this showcase.' })
             oauthStates.set(state, { issuedAt: Date.now(), includeInstagram })
             const authorize = new URL(`https://www.facebook.com/${graphVersion}/dialog/oauth`)
-            const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'read_insights']
+            const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'read_insights', 'pages_manage_engagement']
             if (includeInstagram) scopes.push('instagram_basic', 'instagram_content_publish')
-            if (enableEngagementScopes) scopes.push('pages_read_user_content', 'pages_manage_engagement')
+            if (enableEngagementScopes) scopes.push('pages_read_user_content')
             authorize.search = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, state, response_type: 'code', scope: scopes.join(',') }).toString()
             redirect(authorize.toString())
             return
@@ -1158,7 +1193,7 @@ function youtubeApi({ clientId, clientSecret, redirectUri }) {
             const state = randomBytes(24).toString('hex')
             states.set(state, Date.now())
             const authorize = new URL('https://accounts.google.com/o/oauth2/v2/auth')
-            authorize.search = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email https://www.googleapis.com/auth/youtube.upload', access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state }).toString()
+            authorize.search = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email https://www.googleapis.com/auth/youtube.force-ssl', access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state }).toString()
             response.statusCode = 302
             response.setHeader('Location', authorize.toString())
             return response.end()
@@ -1195,6 +1230,89 @@ function youtubeApi({ clientId, clientSecret, redirectUri }) {
             if (refreshToken) fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refreshToken)}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }).catch(() => {})
             accessToken = ''; refreshToken = ''; accessTokenExpiresAt = 0; accountEmail = ''; connectionIssue = ''
             return sendJson(200, { connected: false })
+          }
+          if (url.pathname === '/api/youtube/comments' && request.method === 'GET') {
+            const token = await getAccessToken()
+            const youtubeGet = async (path, params) => {
+              const endpoint = new URL(`https://www.googleapis.com/youtube/v3/${path}`)
+              endpoint.search = new URLSearchParams(params).toString()
+              const result = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } })
+              const payload = await result.json().catch(() => ({}))
+              if (!result.ok) throw new Error(payload.error?.message || `YouTube API request failed with HTTP ${result.status}.`)
+              return payload
+            }
+            const channelResult = await youtubeGet('channels', { part: 'id,snippet,contentDetails', mine: 'true', maxResults: '1' })
+            const channel = channelResult.items?.[0]
+            if (!channel?.id) return sendJson(404, { error: 'No YouTube channel was returned for this connected account.' })
+            const uploadsId = channel.contentDetails?.relatedPlaylists?.uploads
+            if (!uploadsId) return sendJson(404, { error: 'YouTube did not return this channel’s uploads playlist.' })
+            const uploads = await youtubeGet('playlistItems', { part: 'snippet,contentDetails', playlistId: uploadsId, maxResults: '10' })
+            const videos = (uploads.items || []).map((item) => ({
+              videoId: item.contentDetails?.videoId || item.snippet?.resourceId?.videoId || '',
+              title: item.snippet?.title || 'YouTube video',
+              publishedAt: item.contentDetails?.videoPublishedAt || item.snippet?.publishedAt || '',
+            })).filter((item) => item.videoId)
+            const threadResults = await Promise.all(videos.map(async (video) => {
+              try {
+                const threads = await youtubeGet('commentThreads', { part: 'snippet', videoId: video.videoId, maxResults: '100', order: 'relevance', textFormat: 'plainText' })
+                return (threads.items || []).map((thread) => {
+                  const comment = thread.snippet?.topLevelComment
+                  const snippet = comment?.snippet || {}
+                  if (!comment?.id || !snippet.textDisplay && !snippet.textOriginal) return null
+                  return {
+                    id: String(comment.id), commentId: String(comment.id), videoId: video.videoId,
+                    videoTitle: video.title, postMessage: video.title,
+                    postUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(video.videoId)}`,
+                    commentUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(video.videoId)}&lc=${encodeURIComponent(comment.id)}`,
+                    author: String(snippet.authorDisplayName || 'YouTube user'),
+                    message: String(snippet.textOriginal || snippet.textDisplay || ''),
+                    createdAt: String(snippet.publishedAt || ''),
+                    likes: Number(snippet.likeCount) || 0,
+                    replyCount: Number(thread.snippet?.totalReplyCount) || 0,
+                    source: 'youtube',
+                  }
+                }).filter(Boolean)
+              } catch (error) {
+                if (/disabled comments|commentsDisabled|comments are disabled/i.test(error.message || '')) return []
+                throw error
+              }
+            }))
+            const comments = threadResults.flat().sort((a, b) => (b.likes + b.replyCount) - (a.likes + a.replyCount) || new Date(b.createdAt || 0) - new Date(a.createdAt || 0)).slice(0, 100)
+            return sendJson(200, { channel: { id: channel.id, title: channel.snippet?.title || accountEmail || 'YouTube channel' }, videosScanned: videos.length, comments, fetchedAt: new Date().toISOString() })
+          }
+          if (url.pathname === '/api/youtube/insights' && request.method === 'GET') {
+            const videoIds = [...new Set((url.searchParams.get('videoIds') || '').split(',').map((id) => id.trim()).filter((id) => /^[A-Za-z0-9_-]{11}$/.test(id)))].slice(0, 12)
+            if (!videoIds.length) return sendJson(200, { videos: [], fetchedAt: new Date().toISOString() })
+            const token = await getAccessToken()
+            const endpoint = new URL('https://www.googleapis.com/youtube/v3/videos')
+            endpoint.search = new URLSearchParams({ part: 'statistics', id: videoIds.join(',') }).toString()
+            const result = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } })
+            const payload = await result.json().catch(() => ({}))
+            if (!result.ok) throw new Error(payload.error?.message || `YouTube insights request failed with HTTP ${result.status}.`)
+            const videos = (payload.items || []).map((video) => ({
+              videoId: video.id,
+              views: Number(video.statistics?.viewCount) || 0,
+              likes: Number(video.statistics?.likeCount) || 0,
+              comments: Number(video.statistics?.commentCount) || 0,
+            }))
+            return sendJson(200, { videos, fetchedAt: new Date().toISOString() })
+          }
+          if (url.pathname === '/api/youtube/reply' && request.method === 'POST') {
+            const token = await getAccessToken()
+            let rawBody = ''
+            for await (const chunk of request) {
+              rawBody += chunk
+              if (rawBody.length > 16_000) return sendJson(413, { error: 'Reply request is too large.' })
+            }
+            const { commentId, message } = JSON.parse(rawBody || '{}')
+            if (!commentId || !message?.trim()) return sendJson(400, { error: 'Choose a YouTube comment and write a reply.' })
+            const result = await fetch('https://www.googleapis.com/youtube/v3/comments?part=snippet', {
+              method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ snippet: { parentId: String(commentId), textOriginal: String(message).trim().slice(0, 10000) } }),
+            })
+            const payload = await result.json().catch(() => ({}))
+            if (!result.ok || !payload.id) throw new Error(payload.error?.message || `YouTube could not publish the reply (HTTP ${result.status}).`)
+            return sendJson(200, { id: payload.id, commentId: String(commentId), accountName: accountEmail || 'YouTube channel', publishedAt: new Date().toISOString() })
           }
           if (url.pathname === '/api/youtube/publish-video' && request.method === 'POST') {
             const token = await getAccessToken()

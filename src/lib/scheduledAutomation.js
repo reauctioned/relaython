@@ -373,18 +373,20 @@ export async function processScheduledReplies(template) {
   const events = [];
   for (const item of due) {
     try {
-      const response = await fetch(`/api/meta/reply?pageId=${encodeURIComponent(item.pageId)}`, {
+      const isYoutube = item.platform === 'youtube';
+      const endpoint = isYoutube ? '/api/youtube/reply' : `/api/meta/reply?pageId=${encodeURIComponent(item.pageId)}`;
+      const response = await fetch(endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ commentId: item.commentId, message: item.message }),
       });
       const result = await readJson(response);
-      if (!response.ok) throw new Error(result.error || 'Meta rejected the scheduled reply.');
-      const event = { id: `reply-${Date.now()}-${item.id}`, status: 'published', replyId: result.id, pageId: result.pageId, pageName: result.pageName, commentId: item.commentId, message: item.message, scheduledAt: item.scheduledAt, publishedAt: result.publishedAt || new Date().toISOString() };
+      if (!response.ok) throw new Error(result.error || `${isYoutube ? 'YouTube' : 'Meta'} rejected the scheduled reply.`);
+      const event = { id: `reply-${Date.now()}-${item.id}`, status: 'published', platform: isYoutube ? 'youtube' : 'facebook', replyId: result.id, pageId: result.pageId, pageName: result.pageName || result.accountName || item.pageName, commentId: item.commentId, message: item.message, scheduledAt: item.scheduledAt, publishedAt: result.publishedAt || new Date().toISOString() };
       events.push(event);
       nextQueue = nextQueue.map((entry) => entry.id === item.id ? { ...entry, status: 'published', resultId: result.id, completedAt: event.publishedAt } : entry);
     } catch (error) {
       const failedAt = new Date().toISOString();
-      events.push({ id: `reply-${Date.now()}-${item.id}`, status: 'failed', pageId: item.pageId, commentId: item.commentId, message: item.message, scheduledAt: item.scheduledAt, attemptedAt: failedAt, error: error.message });
+      events.push({ id: `reply-${Date.now()}-${item.id}`, status: 'failed', platform: item.platform || 'facebook', pageId: item.pageId, pageName: item.pageName, commentId: item.commentId, message: item.message, scheduledAt: item.scheduledAt, attemptedAt: failedAt, error: error.message });
       nextQueue = nextQueue.map((entry) => entry.id === item.id ? { ...entry, status: 'failed', error: error.message, completedAt: failedAt } : entry);
     }
   }
