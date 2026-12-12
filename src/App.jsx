@@ -137,10 +137,11 @@ export default function App() {
             const now = Date.now();
             const mode = template.automationMode || 'manual';
             const pending = template.pendingScheduledPost;
-            const preparingHybrid = mode === 'hybrid' && pending?.scheduledFor !== schedule.nextRunAt && now >= slot - Math.max(2, Number(schedule.prepLeadHours) || 24) * 60 * 60 * 1000;
+            const preparingAutomation = ['hybrid', 'ai'].includes(mode) && pending?.scheduledFor !== schedule.nextRunAt && now >= slot - Math.max(2, Number(schedule.prepLeadHours) || 24) * 60 * 60 * 1000;
             const publishingApproved = mode === 'hybrid' && pending?.scheduledFor === schedule.nextRunAt && pending.status === 'awaiting-approval' && template.publishReview?.status === 'approved' && now >= slot;
-            if ((mode === 'ai' && now >= slot) || (mode === 'manual' && now >= slot) || preparingHybrid || publishingApproved) {
-              setAutomationRuns((current) => ({ ...current, [template.id]: { phase: mode === 'manual' || publishingApproved ? 'publishing' : 'trends', startedAt: new Date().toISOString() } }));
+            const publishingAi = mode === 'ai' && pending?.scheduledFor === schedule.nextRunAt && pending.status === 'ready-to-publish' && now >= slot;
+            if ((mode === 'manual' && now >= slot) || preparingAutomation || publishingApproved || publishingAi) {
+              setAutomationRuns((current) => ({ ...current, [template.id]: { phase: mode === 'manual' || publishingApproved || publishingAi ? 'publishing' : 'trends', startedAt: new Date().toISOString() } }));
             }
           }
           const campaignUpdates = template.automationSchedule?.enabled ? await processScheduledCampaign(template, (progress) => setAutomationRuns((current) => ({ ...current, [template.id]: progress }))) : null;
@@ -826,7 +827,7 @@ export default function App() {
 
             {workspaceTab === 'insights' && <InsightsDashboard template={selectedTemplate} onReconnect={() => setWorkspaceTab('oauth')} />}
 
-            {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} automationRun={automationRuns[selectedTemplate.id]} />}
+            {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} onConnectSocials={() => setWorkspaceTab('oauth')} automationRun={automationRuns[selectedTemplate.id]} />}
 
             {workspaceTab === 'video' && <VideoWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} onBackToIdeas={() => setWorkspaceTab('ideas')} onReviewToPreview={() => setWorkspaceTab('preview')} providerStatus={providerStatus} />}
             {workspaceTab === 'image' && <ImageWorkspace template={selectedTemplate} onUpdate={updateSelectedTemplate} providerStatus={providerStatus} onOpenPostReply={() => setWorkspaceTab('post-reply')} onReviewToPreview={() => setWorkspaceTab('preview')} />}
