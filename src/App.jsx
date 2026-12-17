@@ -32,6 +32,7 @@ import {
   UserPlus,
   Trash2,
   Shield,
+  Search,
 } from 'lucide-react';
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
@@ -125,6 +126,9 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('templates');
   const [viewSize, setViewSize] = useState('small');
   const [sortBy, setSortBy] = useState('date');
+  const [templateSearchQuery, setTemplateSearchQuery] = useState('');
+  const [templateSearchExpanded, setTemplateSearchExpanded] = useState(false);
+  const templateSearchInputRef = useRef(null);
 
   const [templates, setTemplates] = useState(loadTemplates);
   const [templateGroups, setTemplateGroups] = useState(loadTemplateGroups);
@@ -529,10 +533,21 @@ export default function App() {
     }
     return a.createdAt - b.createdAt;
   });
-  const templateGroupsForView = templateGroups.map((group) => ({ ...group, templateIds: group.templateIds.filter((id) => templates.some((template) => template.id === id)) })).filter((group) => group.templateIds.length);
+  const normalizedSearch = templateSearchQuery.trim().toLocaleLowerCase();
+  const searchActive = Boolean(normalizedSearch);
+  const visibleTemplates = searchActive
+    ? templates.filter((template) => template.title.toLocaleLowerCase().includes(normalizedSearch)).sort((a, b) => {
+      const rank = (template) => {
+        const title = template.title.toLocaleLowerCase();
+        return title === normalizedSearch ? 0 : title.startsWith(normalizedSearch) ? 1 : 2;
+      };
+      return rank(a) - rank(b) || a.title.localeCompare(b.title);
+    })
+    : sortedTemplates;
+  const templateGroupsForView = searchActive ? [] : templateGroups.map((group) => ({ ...group, templateIds: group.templateIds.filter((id) => visibleTemplates.some((template) => template.id === id)) })).filter((group) => group.templateIds.length);
   const orderedTemplateGroups = sortBy === 'group' ? [...templateGroupsForView].sort((a, b) => a.name.localeCompare(b.name)) : templateGroupsForView;
   const groupedTemplateIds = new Set(templateGroupsForView.flatMap((group) => group.templateIds));
-  const ungroupedTemplates = templates.filter((template) => !groupedTemplateIds.has(template.id));
+  const ungroupedTemplates = searchActive ? visibleTemplates : visibleTemplates.filter((template) => !groupedTemplateIds.has(template.id));
   const templateCardSize = viewSize === 'small' ? 'w-40 h-64' : 'w-56 h-88';
 
   const renderTemplateCard = (tpl) => {
@@ -849,6 +864,10 @@ export default function App() {
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 text-white/60 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
+                <div className="flex items-center" onMouseEnter={() => setTemplateSearchExpanded(true)} onMouseLeave={() => { if (!templateSearchQuery.trim() && document.activeElement !== templateSearchInputRef.current) setTemplateSearchExpanded(false); }}>
+                  <button type="button" aria-label="Search templates by name" aria-expanded={templateSearchExpanded || Boolean(templateSearchQuery.trim())} onFocus={() => setTemplateSearchExpanded(true)} onClick={() => { setTemplateSearchExpanded(true); window.requestAnimationFrame(() => templateSearchInputRef.current?.focus()); }} className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${templateSearchExpanded || templateSearchQuery.trim() ? 'border-[#10B981]/40 bg-[#10B981]/10 text-emerald-200' : 'border-white/10 bg-[#2A2A2A] text-white/55 hover:border-white/20 hover:text-white'}`}><Search className="h-3.5 w-3.5" /></button>
+                  <input ref={templateSearchInputRef} tabIndex={templateSearchExpanded || templateSearchQuery.trim() ? 0 : -1} type="search" value={templateSearchQuery} onFocus={() => setTemplateSearchExpanded(true)} onBlur={() => { if (!templateSearchQuery.trim()) setTemplateSearchExpanded(false); }} onChange={(event) => setTemplateSearchQuery(event.target.value)} placeholder="Search templates" aria-label="Search template names" className={`h-8 overflow-hidden rounded-lg border bg-[#2A2A2A] text-xs text-white outline-none placeholder:text-white/30 transition-[width,opacity,margin,padding,border-color] duration-300 ease-out focus:border-[#10B981]/50 ${templateSearchExpanded || templateSearchQuery.trim() ? 'ml-2 w-48 border-white/10 px-3 opacity-100' : 'ml-0 w-0 border-transparent px-0 opacity-0'}`} />
+                </div>
               </div>
 
               <div className="flex items-center gap-1 bg-[#2A2A2A] p-1 rounded-md border border-white/10 text-xs">
@@ -890,9 +909,10 @@ export default function App() {
               </div>}
 
               <section className="space-y-3">
-                <div className="flex items-center justify-between gap-3"><h2 className="text-xs font-semibold text-white/80">{templateGroupsForView.length ? 'Ungrouped templates' : 'My Templates'}</h2>{templateGroupsForView.length > 0 && <span className="text-[10px] text-white/35">{ungroupedTemplates.length} ungrouped</span>}</div>
+                {(ungroupedTemplates.length > 0 || !templateGroupsForView.length) && <div className="flex items-center justify-between gap-3"><h2 className="text-xs font-semibold text-white/80">{searchActive ? 'Search results' : templateGroupsForView.length ? 'Ungrouped templates' : 'My Templates'}</h2>{searchActive && <span className="text-[10px] text-white/35">{ungroupedTemplates.length} matches</span>}{!searchActive && templateGroupsForView.length > 0 && <span className="text-[10px] text-white/35">{ungroupedTemplates.length} ungrouped</span>}</div>}
                 <div className="flex flex-wrap gap-4">
                   {ungroupedTemplates.map(renderTemplateCard)}
+                  {visibleTemplates.length === 0 && <p className="rounded-xl border border-dashed border-white/15 px-4 py-5 text-xs text-white/45">No templates match “{templateSearchQuery}”.</p>}
                   <div onClick={handleOpenCreate} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') handleOpenCreate(); }} className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#10B981] cursor-pointer select-none ${templateCardSize}`}><Plus className="w-6 h-6 text-[#101719]" /><span className="text-xs font-semibold text-[#101719]">Add Template</span></div>
                 </div>
               </section>
