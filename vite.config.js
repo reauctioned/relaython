@@ -167,26 +167,39 @@ function ideaBoardApi(apiKey) {
               return `#${index + 1} ${String(reference.label || 'Creative reference').slice(0, 100)} (${priority} priority, ${influence}% influence); elements: ${elements.length ? elements.join(', ') : 'none selected'}; notes: ${String(reference.notes || 'None').slice(0, 600)}; link: ${reference.url.slice(0, 500)}`
             }) : []
           const imageMode = generationMode === 'image'
+          const durationMatch = String(prompt).match(/\b(\d{1,2})\s*(?:seconds?|secs?|s)\b/i)
+          const asksForShortScript = /\b(?:small|brief|concise|quick)\s+(?:video\s+)?script\b|\bshort\s+(?:video\s+)?script\b|\b(?:keep|make|write)\s+it\s+(?:short|brief|concise)\b/i.test(prompt)
+          const requestedDuration = durationMatch ? Math.max(3, Math.min(20, Number(durationMatch[1]))) : asksForShortScript ? 8 : 18
+          const sceneCount = requestedDuration <= 5 ? 1 : requestedDuration <= 9 ? 2 : requestedDuration <= 14 ? 3 : 4
+          const timeLabel = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+          const sceneSchedule = Array.from({ length: sceneCount }, (_, index) => {
+            const start = Math.round(requestedDuration * index / sceneCount)
+            const end = Math.round(requestedDuration * (index + 1) / sceneCount)
+            return `Scene ${index + 1}: ${timeLabel(start)}–${timeLabel(end)}`
+          }).join('; ')
+          const briefness = asksForShortScript || requestedDuration <= 5
           const systemPrompt = [
             imageMode ? 'You are the visual concept writer for Technergy campaign images.' : 'You are the short-form video scriptwriter for Technergy campaigns.',
             imageMode ? 'Turn the user brief into a practical, detailed image-generation prompt. Describe one coherent image, composition, subject, setting, lighting, palette, visual style, and optional text placement. Avoid asking the image model to render long text.' : 'Turn the user brief into a practical, original short-form video script. Respect the selected campaign template and style notes.',
-            imageMode ? 'Return a concise concept title, the ready-to-use image prompt, and a short social caption with call to action. Do not return scene timings or spoken dialogue.' : 'Return a clear title and hook, then 3 short timed scenes with visual direction and spoken/on-screen lines, followed by a caption and call to action.',
-            imageMode ? 'Make the prompt specific enough to generate a polished branded social image. Avoid unsupported factual claims and generic hype.' : 'Keep the script concise for a 15–30 second vertical social video. Avoid unsupported factual claims and generic hype.',
+            imageMode ? 'Return a concise concept title, the ready-to-use image prompt, and a short social caption with call to action. Do not return scene timings or spoken dialogue.' : `The latest user request sets the video duration: ${requestedDuration} seconds. If it asks for a short/small/brief script, keep the response compact; the token slider is only a maximum, never a target. Use exactly ${sceneCount} scene(s): ${sceneSchedule}.`,
+            imageMode ? 'Make the prompt specific enough to generate a polished branded social image. Avoid unsupported factual claims and generic hype.' : `Use this plain-text format without Markdown: Title: ...; Duration: ${requestedDuration} seconds; Hook: ...; then the exact scene headings above. Each scene gets one concrete Visual sentence describing subject/composition and brand colors, one buildable Motion cue, one natural Voiceover line, and On-screen text of 3–6 words. ${briefness ? 'Be concise: for a 3–5 second request, one scene with one short spoken line is enough; do not add filler, extra scenes, or lengthy explanations.' : 'Use only as much detail as the requested length and detail level need.'} Finish with a short Call to action and a publish-ready Caption with 2–4 relevant hashtags.`,
+            imageMode ? 'Make the prompt specific enough to generate a polished branded social image. Avoid unsupported factual claims and generic hype.' : `Give scenes a clear story purpose appropriate to ${requestedDuration} seconds. The most recent user request overrides conflicting older conversation turns and any default format; never reuse an older duration when the user asks for a new one. Keep visual continuity, use concrete camera/layout/motion cues, follow the selected brand palette, and do not invent a logo or facts.`,
             `Campaign template: ${template?.title || 'Untitled'}; goal and context: ${template?.description || 'Not specified'}; tone: ${template?.tone || 'Conversational'}.`,
             `Voice: ${style.voice || 'Clear, human, specific.'}; visual style: ${style.visualStyle || 'Not specified'}; preferred phrases: ${style.preferredPhrases || 'None'}; avoid: ${style.avoidList || 'None'}; colors: ${style.colorCues || 'None'}.`,
             `Trend selection protocol: selected campaign keywords are ${trendKeywords.length ? trendKeywords.join(', ') : 'None'}. Check each against the actual campaign and audience. Use up to two that genuinely fit as a natural hook or story angle, and include a relevant hashtag in the caption for each one used. Omit unrelated keywords completely; never paste a raw keyword list, invent popularity statistics, or use phrases such as “timely reference.”`,
             `Brand response angles for the selected trends: ${trendAngles.length ? trendAngles.join(' | ') : 'None'}. Use the matching angle to make a relevant trend feel natural to this brand. Do not imply sponsorship, endorsement, or affiliation with referenced properties or people.`,
             `Inspiration weighting protocol: ${inspirationReferences.length ? inspirationReferences.join('\n') : 'No active inspiration references'}. Use the percentage as a visible strength level, not decoration: high influence should clearly guide the listed element(s), low influence should be a light cue. Use list order/priority to break ties. Apply only the selected elements and notes; translate them into original choices for tone, pacing, storytelling, composition, or visual style. Never copy a reference post, character, logo, or distinctive execution. Preserve this campaign's own brand identity and colors.`,
-            'For a video, let the selected trend influence a real story beat when it fits, and let the highest-weight inspiration shape its selected creative element(s). Keep the output usable by a local motion-graphics renderer: short lines, clear scene boundaries, and visual directions that can be expressed through text, color, composition, and motion. The caption must contain only relevant hashtags, not every selected keyword.',
+            !imageMode && inspirationReferences.length ? 'For the highest-priority reference at 70%+ influence, make its selected traits unmistakable in the scene directions: specify typography, composition, visual motifs, colors (only if selected), storytelling, or pacing cues. State the translated direction in at least two scene Visual/Motion fields; do not leave strong inspiration as abstract adjectives.' : '',
+            'For a video, let the selected trend influence a real story beat when it fits, and let the highest-weight inspiration shape its selected creative element(s). Keep the output usable by a local motion-graphics renderer: use the exact scene labels above, specific visual/motion directions, concise copy, and no Markdown decoration. The caption must contain only relevant hashtags, not every selected keyword.',
           ].join('\n')
           const contents = [
             ...history.slice(-8).map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
             { role: 'user', parts: [{ text: prompt.trim() }] },
           ]
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-            body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig: { temperature: 0.8, maxOutputTokens: Math.max(256, Math.min(1400, Number(maxOutputTokens) || 900)) } }),
+            body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig: { temperature: 0.8, maxOutputTokens: Math.max(256, Math.min(2300, Number(maxOutputTokens) || (imageMode ? 900 : 1800))) } }),
           })
           const payload = await upstream.json()
           if (!upstream.ok) {
@@ -197,7 +210,7 @@ function ideaBoardApi(apiKey) {
           if (!text) throw new Error(`The model returned an empty ${imageMode ? 'image brief' : 'script'}. Try refining the brief.`)
           response.statusCode = 200
           response.setHeader('Content-Type', 'application/json')
-          response.end(JSON.stringify({ text, usage: payload.usageMetadata || null, model: 'gemini-3.5-flash', generationMode: imageMode ? 'image' : 'video' }))
+          response.end(JSON.stringify({ text, usage: payload.usageMetadata || null, model: 'gemini-3.5-flash-lite', generationMode: imageMode ? 'image' : 'video' }))
         } catch (error) {
           if (!response.headersSent) response.setHeader('Content-Type', 'application/json')
           if (response.statusCode < 400) response.statusCode = 500
@@ -208,7 +221,7 @@ function ideaBoardApi(apiKey) {
   }
 }
 
-function inspirationSuggestionApi(apiKey) {
+function inspirationSuggestionApi(apiKey, apifyToken) {
   return {
     name: 'inspiration-suggestion-api',
     configureServer(server) {
@@ -224,10 +237,41 @@ function inspirationSuggestionApi(apiKey) {
           try { referenceUrl = new URL(String(rawUrl || '')) } catch { response.statusCode = 400; throw new Error('Enter a valid reference link.') }
           if (!['http:', 'https:'].includes(referenceUrl.protocol)) { response.statusCode = 400; throw new Error('Only public http and https links can be used.') }
           const domain = referenceUrl.hostname.replace(/^www\./, '')
-          const prompt = `You help a social content team create a concise creative reference card from a URL. The URL is a clue only; you do not have browser access and must not claim that you opened or inspected the page, post, or account. Infer the brand/account name from a known public brand or from the URL host/path. For a recognizable brand, suggest broadly known creative traits that could be adapted; for an unknown link, be explicit that notes are tentative and use only visible URL clues plus the campaign context. Avoid inventing details about a specific post. Suggest original inspiration directions, never copying. Return valid JSON only with this shape: {"name":"short brand/account name","notes":"one or two useful sentences describing relevant creative traits to consider adapting, with uncertainty stated when inferred","elements":["visual-style","colors","composition","typography","tone","pacing","storytelling","concept"]}. Include only the best 1-4 element IDs from that exact list. Reference URL: ${referenceUrl.href.slice(0, 1000)}. Domain: ${domain}. Campaign template: ${String(template.title || '').slice(0, 120)}. Context: ${String(template.description || '').slice(0, 300)}. Tags: ${String(template.tags || '').slice(0, 200)}.`
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+          const facebookHost = referenceUrl.hostname.toLowerCase().replace(/^(www|m)\./, '')
+          const facebookUrl = (facebookHost === 'facebook.com' || facebookHost === 'fb.com' || facebookHost.endsWith('.facebook.com')) && referenceUrl.pathname !== '/' ? `${referenceUrl.origin}${referenceUrl.pathname.replace(/\/$/, '')}` : null
+          if (!facebookUrl) { response.statusCode = 400; throw new Error('Inspiration analysis currently supports public Facebook Page links. Add a Facebook Page URL, such as https://www.facebook.com/brand/.') }
+          if (!apifyToken) { response.statusCode = 503; throw new Error('Facebook inspiration analysis needs APIFY_API_TOKEN in .env.local. The app will not guess from the link alone.') }
+          const scrapeUrl = new URL('https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items')
+          scrapeUrl.searchParams.set('timeout', '180'); scrapeUrl.searchParams.set('format', 'json'); scrapeUrl.searchParams.set('clean', 'true'); scrapeUrl.searchParams.set('limit', '30')
+          const scrapeResponse = await fetch(scrapeUrl, { method: 'POST', headers: { Authorization: `Bearer ${apifyToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ startUrls: [{ url: facebookUrl }], resultsLimit: 8, captionText: false }), signal: AbortSignal.timeout(190_000) })
+          const scraped = await scrapeResponse.json().catch(() => ({}))
+          if (!scrapeResponse.ok) { response.statusCode = scrapeResponse.status; throw new Error(scraped.error?.message || scraped.message || `Apify could not fetch this Facebook Page (HTTP ${scrapeResponse.status}).`) }
+          if (!Array.isArray(scraped) || !scraped.length) { response.statusCode = 422; throw new Error('Apify returned no public posts for this Facebook Page. Check the link and that the Page has public posts.') }
+          const evidence = scraped.slice(0, 8).map((post) => ({ raw: post, page: String(post.pageName?.name || post.pageName || post.user?.name || '').slice(0, 100), caption: String(post.text || post.caption || '').slice(0, 1000), format: post.isVideo || (Array.isArray(post.media) && post.media.some((media) => /video/i.test(`${media?.type || ''} ${media?.__typename || ''}`))) ? 'video' : 'image or text post', reactions: Number(post.topReactionsCount || post.likes || 0), comments: Number(post.commentsCount || 0) })).filter((post) => post.caption || post.format)
+          if (!evidence.length) { response.statusCode = 422; throw new Error('The Page was found, but its scraped posts contained no usable content to analyze.') }
+          const imageParts = []
+          for (const item of evidence) {
+            if (imageParts.length >= 3) break
+            const media = Array.isArray(item.raw.media) ? item.raw.media : []
+            const imageUrl = media.map((entry) => entry?.thumbnail || entry?.thumbnailUrl || entry?.url || '').find(Boolean)
+            if (!imageUrl) continue
+            try {
+              const parsedImage = new URL(imageUrl)
+              if (parsedImage.protocol !== 'https:' || !/(^|\.)(fbcdn\.net|fbsbx\.com)$/i.test(parsedImage.hostname)) continue
+              const imageResponse = await fetch(parsedImage, { signal: AbortSignal.timeout(8000) })
+              const mimeType = imageResponse.headers.get('content-type')?.split(';')[0] || ''
+              const declaredSize = Number(imageResponse.headers.get('content-length') || 0)
+              if (!imageResponse.ok || !mimeType.startsWith('image/') || (declaredSize && declaredSize > 2_000_000)) continue
+              const bytes = Buffer.from(await imageResponse.arrayBuffer())
+              if (bytes.length > 2_000_000) continue
+              imageParts.push({ inlineData: { mimeType, data: bytes.toString('base64') } })
+            } catch { /* Captions remain usable when Facebook thumbnails are unavailable. */ }
+          }
+          const postEvidence = evidence.map(({ raw, ...post }) => post)
+          const prompt = `Analyze ONLY the actual scraped public Facebook posts and attached post images supplied below. Do not rely on general knowledge about this brand or infer details that are absent from the evidence. Identify repeated creative patterns (visual storytelling, composition, tone, pacing, typography, palette, and content format). Recommend 1-3 actionable, original cues another campaign could adapt without copying characters, wording, logos, or exact post concepts. Base palette colors only on attached images; if no images are attached, return an empty palette. Return JSON: {"name":"page/account name from scraped evidence or URL","notes":"specific patterns observed and how to adapt them originally","elements":["one to four IDs from visual-style, colors, composition, typography, tone, pacing, storytelling, concept"],"palette":[{"name":"observed color","hex":"#RRGGBB"}]}. URL: ${facebookUrl}. Actual scraped posts (${evidence.length}): ${JSON.stringify(postEvidence)}. Attached post images: ${imageParts.length}. Campaign: ${String(template.title || '').slice(0, 120)}. Brief: ${String(template.description || '').slice(0, 300)}. Tags: ${String(template.tags || '').slice(0, 200)}.`
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 350, responseMimeType: 'application/json' } }),
+            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }], generationConfig: { temperature: 0.3, maxOutputTokens: 700, responseMimeType: 'application/json' } }),
           })
           const payload = await upstream.json()
           if (!upstream.ok) { response.statusCode = upstream.status; throw new Error(payload.error?.message || 'AI could not suggest inspiration details.') }
@@ -246,24 +290,16 @@ function inspirationSuggestionApi(apiKey) {
               suggestion = JSON.parse(repaired)
             }
           } catch {
-            // Keep link entry usable when the model emits malformed JSON.
-            const socialHosts = new Set(['x.com', 'twitter.com', 'instagram.com', 'facebook.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'linkedin.com'])
-            const firstPathPart = (referenceUrl.pathname.split('/').filter(Boolean)[0] || '').replace(/^@/, '')
-            const sourceName = socialHosts.has(domain) && firstPathPart
-              ? firstPathPart
-              : domain.split('.')[0].replace(/[-_]+/g, ' ')
-            const readableName = sourceName.replace(/\b\w/g, (letter) => letter.toUpperCase()) || domain
-            suggestion = {
-              name: readableName,
-              notes: `AI could not read its structured suggestion, so this is a neutral starting point: review the linked ${domain} reference and choose one distinctive visual or storytelling detail to adapt while keeping this campaign's own brand identity.`,
-              elements: ['visual-style', 'storytelling'],
-            }
+            throw new Error(`Gemini returned an unreadable suggestion for ${evidence.length} scraped posts. Try again; no guessed suggestion was saved.`)
           }
           const allowedElements = new Set(['visual-style', 'colors', 'composition', 'typography', 'tone', 'pacing', 'storytelling', 'concept'])
           const result = {
             name: String(suggestion.name || domain).slice(0, 100),
             notes: String(suggestion.notes || '').slice(0, 600),
             elements: Array.isArray(suggestion.elements) ? suggestion.elements.filter((item) => allowedElements.has(item)).slice(0, 4) : ['visual-style'],
+            palette: Array.isArray(suggestion.palette) ? suggestion.palette.filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '')).slice(0, 5).map((color) => ({ name: String(color.name || '').slice(0, 40), hex: color.hex.toUpperCase() })) : [],
+            evidenceCount: evidence.length,
+            evidenceSource: 'Apify Facebook Posts Scraper',
           }
           response.statusCode = 200
           response.end(JSON.stringify(result))
@@ -297,7 +333,7 @@ function replyAssistantApi(apiKey) {
             `Brand: ${template?.title || 'Technergy campaign'}; voice: ${style.voice || template?.tone || 'Clear, human, and specific.'}; preferred phrases: ${style.preferredPhrases || 'None'}; avoid: ${style.avoidList || 'None'}.`,
           ].join(' ')
           const context = [`Activity author: ${String(activity.author || 'Unknown').slice(0, 120)}`, `Post: ${String(activity.postMessage || '').slice(0, 1200)}`, `Comment or tagged post: ${activity.message.slice(0, 1800)}`, `Reply goal from user: ${String(instruction).slice(0, 800) || 'Write an appropriate, helpful response.'}`].join('\n')
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents: [{ role: 'user', parts: [{ text: context }] }], generationConfig: { temperature: 0.55, maxOutputTokens: 220 } }),
           })
@@ -306,7 +342,7 @@ function replyAssistantApi(apiKey) {
           const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim()
           if (!text) throw new Error('The reply assistant returned an empty draft. Try again.')
           response.statusCode = 200
-          response.end(JSON.stringify({ text: text.slice(0, 2000), model: 'gemini-3.5-flash' }))
+          response.end(JSON.stringify({ text: text.slice(0, 2000), model: 'gemini-3.5-flash-lite' }))
         } catch (error) {
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Reply drafting failed.' }))
@@ -337,7 +373,7 @@ function brandPaletteApi(apiKey) {
           }
           addImage(logoImage, 'brand logo')
           addImage(referenceImage, 'sample image')
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json' } }),
           })
@@ -362,7 +398,7 @@ function brandPaletteApi(apiKey) {
           const palette = (Array.isArray(parsed.palette) ? parsed.palette : []).filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '') && typeof color.name === 'string').slice(0, 5).map((color) => ({ name: color.name.slice(0, 40), hex: color.hex.toUpperCase(), role: String(color.role || '').slice(0, 24) }))
           if (palette.length < 3) throw new Error('The palette suggestion was incomplete. Try another description or sample image.')
           response.statusCode = 200
-          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), brandRead: String(parsed.brandRead || '').slice(0, 240), audienceFit: String(parsed.audienceFit || '').slice(0, 240), model: 'gemini-3.5-flash' }))
+          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), brandRead: String(parsed.brandRead || '').slice(0, 240), audienceFit: String(parsed.audienceFit || '').slice(0, 240), model: 'gemini-3.5-flash-lite' }))
         } catch (error) {
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Palette suggestion failed.' }))
@@ -396,7 +432,7 @@ function brandLinkSuggestionApi(apiKey) {
             if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType) || image.data.length > 2_800_000) { response.statusCode = 400; throw new Error(`Use a PNG, JPG, or WEBP ${label} under 2 MB.`) }
             parts.push({ text: `Attached ${label}; use it as a visual source for the brand kit.` }, { inline_data: { mime_type: image.mimeType, data: image.data } })
           }
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent', {
+          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.25, maxOutputTokens: 700, responseMimeType: 'application/json' } }),
           })
@@ -564,7 +600,7 @@ function providerStatusApi(apiKey) {
           return
         }
         response.statusCode = 200
-        response.end(JSON.stringify({ providers: [{ id: 'google', name: 'Google Gemini', connected: Boolean(apiKey), models: apiKey ? ['gemini-3.5-flash', 'gemini-omni-1.2-flash', 'gemini-3.1-flash-image'] : [] }] }))
+        response.end(JSON.stringify({ providers: [{ id: 'google', name: 'Google Gemini', connected: Boolean(apiKey), models: apiKey ? ['gemini-3.5-flash-lite', 'gemini-omni-1.2-flash', 'gemini-3.1-flash-image'] : [] }] }))
       })
     },
   }
@@ -1365,6 +1401,6 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
     server: { host: '::', port: 5173, strictPort: true },
-    plugins: [react(), localVideoRendererApi(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), apifyInsightsApi(env.APIFY_API_TOKEN), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' }), youtubeApi({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI || 'http://localhost:5173/api/youtube/callback' })],
+    plugins: [react(), localVideoRendererApi(), ideaBoardApi(env.GEMINI_API_KEY), inspirationSuggestionApi(env.GEMINI_API_KEY, env.APIFY_API_TOKEN), brandLinkSuggestionApi(env.GEMINI_API_KEY), replyAssistantApi(env.GEMINI_API_KEY), brandPaletteApi(env.GEMINI_API_KEY), imageGenerationApi(env.GEMINI_API_KEY), videoGenerationApi(env.GEMINI_API_KEY), providerStatusApi(env.GEMINI_API_KEY), trendDiscoveryApi(), apifyInsightsApi(env.APIFY_API_TOKEN), metaSocialApi({ appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: env.META_REDIRECT_URI, enableEngagementScopes: env.META_ENABLE_ENGAGEMENT_SCOPES === 'true' }), youtubeApi({ clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI || 'http://localhost:5173/api/youtube/callback' })],
   }
 })

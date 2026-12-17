@@ -191,9 +191,9 @@
       const lines = plainLines(config.script);
       const title = cleanCopy(fieldValue(lines, ['title']) || config.title || 'A fresh campaign idea');
       const hook = cleanCopy(fieldValue(lines, ['hook', 'opening']) || title);
-      const visuals = lines.filter((line) => /^(?:visual|scene\s*\d*|shot\s*\d*)\s*:/i.test(line)).map((line) => cleanCopy(line.replace(/^(?:visual|scene\s*\d*|shot\s*\d*)\s*:\s*/i, '')));
+      const visuals = lines.filter((line) => /^(?:visual|motion|scene\s*\d*|shot\s*\d*)\s*:/i.test(line)).map((line) => cleanCopy(line.replace(/^(?:visual|motion|scene\s*\d*|shot\s*\d*)\s*:\s*/i, '')));
       const voice = lines.filter((line) => /^(?:voiceover|on-screen text|script|dialogue)\s*:/i.test(line)).map((line) => cleanCopy(line.replace(/^(?:voiceover|on-screen text|script|dialogue)\s*:\s*/i, '')));
-      const genericCopy = lines.filter((line) => !/^(?:title|hook|opening|visual|scene\s*\d*|shot\s*\d*|voiceover|on-screen text|script|dialogue|caption|call to action|cta|tagline)\s*:/i.test(line)).map(cleanCopy).filter(Boolean);
+      const genericCopy = lines.filter((line) => !/^(?:title|duration|hook|opening|visual|motion|scene\s*\d*|shot\s*\d*|voiceover|on-screen text|script|dialogue|caption|call to action|cta|tagline)\s*:/i.test(line)).map(cleanCopy).filter(Boolean);
       const body = [...visuals.slice(0, 2), ...voice.slice(0, 2)].filter(Boolean).join(' ') || genericCopy.slice(0, 2).join(' ') || cleanCopy(config.prompt || config.visualStyle || 'A clear story, built around your brand.');
       const tagline = cleanCopy(config.tagline || fieldValue(lines, ['tagline']) || 'A clear idea, made to move.');
       const cta = cleanCopy(config.ctaText || fieldValue(lines, ['call to action', 'cta']) || 'Discover more');
@@ -205,15 +205,29 @@
       }).slice(0, 3);
       const titleCopy = hook || title;
       const selectedStyle = chooseStyle(config.inspirationStyle, refs);
-      const styleName = selectedStyle.strength >= .45 ? selectedStyle.name : 'tech';
+      let styleName = selectedStyle.strength >= .45 ? selectedStyle.name : 'tech';
+      const primaryReference = refs.find((reference) => reference.priority === 'primary' && Number(reference.influence) >= 70);
+      if (primaryReference && (primaryReference.elements || []).some((element) => ['visual-style', 'composition', 'typography'].includes(element))) {
+        const label = String(primaryReference.label || '').toLowerCase();
+        const notes = String(primaryReference.notes || '').toLowerCase();
+        const direction = `${label} ${notes}`;
+        if (/duolingo|playful|quirky|mascot|rounded|friendly/.test(direction)) styleName = 'playful';
+        else if (/fortnite|gaming|neon|kinetic|high.energy/.test(direction)) styleName = 'gaming';
+        else if (/minimal|editorial|restrained|premium|elegant/.test(direction)) styleName = 'minimal';
+        else if (/tech|software|saas|geometric|digital/.test(direction)) styleName = 'tech';
+      }
       config._styleStrength = selectedStyle.strength;
       const palette = config.palette || {};
       const colorAliases = Array.isArray(config.colors) ? config.colors : [];
+      const brandColors = Array.isArray(config.brandColors) ? config.brandColors : [];
+      const colorReference = refs.find((reference) => (reference.elements || []).includes('colors') && (reference.palette || []).length);
+      const referenceColors = (colorReference?.palette || []).map((color) => color.hex).filter((hex) => /^#[0-9a-f]{6}$/i.test(hex));
+      const chosenColors = referenceColors.length ? referenceColors : brandColors;
       const colors = {
-        bg: palette.bg || colorAliases[0] || '#10232A',
-        primary: palette.primary || colorAliases[0] || '#224B55',
-        secondary: palette.secondary || colorAliases[1] || '#10B981',
-        accent: palette.accent || colorAliases[2] || '#FFD34D',
+        bg: chosenColors[0] || palette.bg || colorAliases[0] || '#10232A',
+        primary: chosenColors[0] || palette.primary || colorAliases[0] || '#224B55',
+        secondary: chosenColors[1] || palette.secondary || colorAliases[1] || '#10B981',
+        accent: chosenColors[2] || palette.accent || colorAliases[2] || '#FFD34D',
         text: palette.text || '#FFFFFF',
         shadow: palette.shadow || '#081015',
       };
@@ -246,7 +260,7 @@
       config._visual = Math.max(selectedInspirationWeight(refs, 'visual-style'), selectedInspirationWeight(refs, 'colors')) / 100;
       config._pacing = selectedInspirationWeight(refs, 'pacing') / 100;
       document.getElementById('headline').style.letterSpacing = `${-.06 + config._typography * .025}em`;
-      document.getElementById('headline').style.fontFamily = styleName === 'gaming' ? "Impact, 'Arial Narrow', Arial, sans-serif" : styleName === 'minimal' && /editorial|serif|luxury|elegant/i.test(config.inspirationStyle || '') ? "Georgia, 'Times New Roman', serif" : 'Arial, Helvetica, sans-serif';
+      document.getElementById('headline').style.fontFamily = styleName === 'gaming' ? "Impact, 'Arial Narrow', Arial, sans-serif" : styleName === 'minimal' && /editorial|serif|luxury|elegant/i.test(config.inspirationStyle || '') ? "Georgia, 'Times New Roman', serif" : styleName === 'playful' ? "'Trebuchet MS', Arial, sans-serif" : 'Arial, Helvetica, sans-serif';
       document.getElementById('emblem').setAttribute('data-inspiration-weight', Math.round(config._visual * 100));
       document.title = `${config.brandName || 'Campaign'} · ${title}`;
     };

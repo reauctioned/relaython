@@ -172,7 +172,7 @@ export default function VideoWorkspace({ template, onUpdate, onBackToIdeas, onRe
       try {
         const palette = (style.colorPalette || []).map((color) => color.hex).filter((color) => /^#[0-9a-f]{6}$/i.test(color));
         const blob = isHtmlMp4
-          ? await renderHtmlMp4({ ...getLocalVideoSceneSettings(template), title: template.title, script: template.ideaBoard?.script || '', prompt: video.visualPrompt, visualStyle: style.visualStyle || '', tagline: style.preferredPhrases || '', colors: palette, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution })
+          ? await renderHtmlMp4({ ...getLocalVideoSceneSettings(template), title: template.title, script: template.ideaBoard?.script || '', prompt: video.visualPrompt, visualStyle: style.visualStyle || '', tagline: style.preferredPhrases || '', brandColors: palette, duration: video.duration, aspectRatio: video.aspectRatio, resolution: video.resolution })
           : await renderLocalSample({ title: template.title, script: template.ideaBoard?.script || '', prompt: video.visualPrompt, style: style.visualStyle || '', duration: video.duration, aspectRatio: video.aspectRatio });
         const nextUrl = URL.createObjectURL(blob);
         setVideoUrl((current) => { if (current) URL.revokeObjectURL(current); return nextUrl; });

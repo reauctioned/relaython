@@ -84,6 +84,7 @@ function normalizeConfig(input = {}) {
       influence: Math.max(0, Math.min(100, Number(reference.influence) || 0)),
       elements: (Array.isArray(reference.elements) ? reference.elements : []).filter((element) => typeof element === 'string').slice(0, 8),
       notes: cleanText(reference.notes, 400),
+      palette: (Array.isArray(reference.palette) ? reference.palette : []).filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '')).slice(0, 5).map((color) => ({ name: cleanText(color.name, 40), hex: color.hex.toUpperCase() })),
     }))
   return {
     title: cleanText(input.title, 120) || 'Campaign idea',

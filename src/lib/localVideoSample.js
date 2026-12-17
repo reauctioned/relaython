@@ -20,7 +20,7 @@ export function getLocalVideoSceneSettings(template) {
   const inspirationReferences = (template.inspirationReferences || [])
     .filter((reference) => reference?.included !== false && Number(reference?.influence ?? 50) > 0)
     .slice(0, 12)
-    .map(({ label, priority, influence, elements, notes }) => ({ label, priority, influence, elements, notes }));
+    .map(({ label, priority, influence, elements, notes, palette }) => ({ label, priority, influence, elements, notes, palette }));
   const inspirationStyle = [style.visualStyle, template.tone].filter(Boolean).join(' · ');
   const script = String(template.ideaBoard?.script || '');
   const ctaText = script.match(/(?:call\s+to\s+action|cta)\s*:\s*([^\n]+)/i)?.[1]?.replace(/[*_`]/g, '').trim().slice(0, 100)
@@ -31,11 +31,18 @@ export function getLocalVideoSceneSettings(template) {
     badgeText: template.code ? `${template.code} · CAMPAIGN` : 'CAMPAIGN IDEA',
     ctaText,
     palette,
-    inspirationStyle,
+    inspirationStyle: [inspirationStyle, ...inspirationReferences.map((reference) => `${reference.label} (${reference.influence}%): ${reference.notes || ''}`)].filter(Boolean).join(' · '),
     trendKeywords: template.trendKeywords || [],
     trendAngles: template.trendAngles || {},
     inspirationReferences,
+    colors: paletteColorsFromReferences(inspirationReferences, palette),
   };
+}
+
+function paletteColorsFromReferences(references, brandPalette) {
+  const colorReference = references.find((reference) => (reference.elements || []).includes('colors') && (reference.palette || []).some((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '')));
+  const referenceColors = (colorReference?.palette || []).filter((color) => /^#[0-9a-f]{6}$/i.test(color.hex)).map((color) => color.hex);
+  return referenceColors.length ? referenceColors : [brandPalette.primary, brandPalette.secondary, brandPalette.accent].filter(Boolean);
 }
 
 export async function renderHtmlMp4(options) {

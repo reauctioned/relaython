@@ -25,6 +25,8 @@ export default function InspirationTracker({ template, onUpdate, onOpenIdeas }) 
   const [suggesting, setSuggesting] = useState(false);
   const [suggestionError, setSuggestionError] = useState('');
   const [suggestedElements, setSuggestedElements] = useState([]);
+  const [suggestedPalette, setSuggestedPalette] = useState([]);
+  const [suggestionEvidence, setSuggestionEvidence] = useState('');
   const lastSuggestedUrl = useRef('');
   const labelEdited = useRef(false);
   const notesEdited = useRef(false);
@@ -51,6 +53,8 @@ export default function InspirationTracker({ template, onUpdate, onOpenIdeas }) 
         if (!labelEdited.current) setLabel(result.name || parsed.hostname.replace(/^www\./, ''));
         if (!notesEdited.current) setNotes(result.notes || '');
         setSuggestedElements(Array.isArray(result.elements) ? result.elements.filter((item) => ELEMENTS.some(([id]) => id === item)) : ['visual-style']);
+        setSuggestedPalette(Array.isArray(result.palette) ? result.palette : []);
+        setSuggestionEvidence(result.evidenceCount ? `Analyzed ${result.evidenceCount} recent public posts with ${result.evidenceSource || 'the connected source'}.` : '');
       } catch (suggestError) {
         if (suggestError.name !== 'AbortError') setSuggestionError(suggestError.message || 'AI suggestions are unavailable. You can fill these fields in yourself.');
       } finally { if (!controller.signal.aborted) setSuggesting(false); }
@@ -72,12 +76,13 @@ export default function InspirationTracker({ template, onUpdate, onOpenIdeas }) 
     const reference = {
       id: `inspiration-${Date.now()}`, url: parsed.href,
       label: label.trim() || parsed.hostname.replace(/^www\./, ''), notes: notes.trim(),
+      palette: suggestedPalette,
       priority: references.length ? 'secondary' : 'primary', influence: 50,
       elements: suggestedElements.length ? suggestedElements : ['visual-style'],
       included: true, addedAt: new Date().toISOString(),
     };
     save([reference, ...references].slice(0, 50));
-    setUrl(''); setLabel(''); setNotes(''); setSuggestedElements([]); setSuggestionError('');
+    setUrl(''); setLabel(''); setNotes(''); setSuggestedElements([]); setSuggestedPalette([]); setSuggestionEvidence(''); setSuggestionError('');
     lastSuggestedUrl.current = ''; labelEdited.current = false; notesEdited.current = false;
   };
 
@@ -111,13 +116,14 @@ export default function InspirationTracker({ template, onUpdate, onOpenIdeas }) 
     </header>
 
     <form onSubmit={addReference} className="space-y-4 rounded-2xl border border-white/10 bg-[#262626] p-5 shadow-lg">
-      <div><h2 className="text-sm font-semibold">Add a reference</h2><p className="mt-1 text-xs text-white/45">Paste a public profile, post, or website link. AI will suggest a name, relevant creative cues, and elements to adapt. You can edit every suggestion.</p></div>
+      <div><h2 className="text-sm font-semibold">Add a reference</h2><p className="mt-1 text-xs text-white/45">Paste a public Facebook Page link. Recent public posts are analyzed with Apify, then AI suggests creative cues grounded in that content.</p></div>
       <div className="grid gap-3 md:grid-cols-[1.4fr_0.8fr]">
-        <label className="text-xs text-white/60">Public link<input type="url" required value={url} onChange={(event) => { setUrl(event.target.value); labelEdited.current = false; notesEdited.current = false; lastSuggestedUrl.current = ''; setLabel(''); setNotes(''); setSuggestedElements([]); }} placeholder="https://x.com/brand or https://example.com" className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /></label>
+        <label className="text-xs text-white/60">Public Facebook Page link<input type="url" required value={url} onChange={(event) => { setUrl(event.target.value); labelEdited.current = false; notesEdited.current = false; lastSuggestedUrl.current = ''; setLabel(''); setNotes(''); setSuggestedElements([]); setSuggestedPalette([]); setSuggestionEvidence(''); }} placeholder="https://www.facebook.com/brand" className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /></label>
         <label className="text-xs text-white/60">Brand or reference name<input value={label} onChange={(event) => { setLabel(event.target.value); labelEdited.current = true; }} maxLength={100} placeholder={suggesting ? 'Finding brand name…' : 'Suggested from link'} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /></label>
       </div>
       <label className="block text-xs text-white/60">What do you want to take inspiration from?<textarea rows={3} value={notes} onChange={(event) => { setNotes(event.target.value); notesEdited.current = true; }} maxLength={600} placeholder={suggesting ? 'AI is drafting relevant inspiration notes…' : 'AI suggests useful creative qualities from the link.'} className="mt-2 w-full rounded-lg border border-white/10 bg-[#1F1F1F] p-3 text-xs leading-relaxed text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /></label>
       {suggesting && <p role="status" className="inline-flex items-center gap-2 text-[10px] text-emerald-200"><LoaderCircle className="h-3.5 w-3.5 animate-spin" />Suggesting a name, creative cues, and elements from the link…</p>}
+      {suggestionEvidence && <p role="status" className="rounded-lg border border-[#10B981]/15 bg-[#10B981]/5 p-3 text-[10px] text-emerald-100/75">{suggestionEvidence} The suggestion is based on those posts, not just the URL.</p>}
       {suggestionError && <p role="status" className="rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-[10px] text-amber-100/80">{suggestionError} You can still save the link and edit details manually.</p>}
       {error && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-3 text-xs text-rose-200">{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-3"><p className="max-w-xl text-[10px] leading-relaxed text-white/35">AI suggestions depend on the reference URL and known public information; confirm them before use. This tracker does not scrape or copy posts.</p><button type="submit" disabled={!url.trim() || references.length >= 50 || suggesting} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#10B981] px-4 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"><Plus className="h-3.5 w-3.5" />Save reference</button></div>

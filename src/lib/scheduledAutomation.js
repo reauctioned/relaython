@@ -75,8 +75,7 @@ async function prepareCampaign(template, slotAt, onProgress) {
   const imageCampaign = ['hybrid', 'ai'].includes(template.automationMode) && schedule.mediaType === 'image';
   const destinations = Array.isArray(schedule.destinations) && schedule.destinations.length ? schedule.destinations : ['facebook'];
   if (imageCampaign && destinations.includes('youtube')) throw new Error('YouTube publishing requires a video. Remove YouTube or change the campaign media to video.');
-  const localSampleImage = template.automationMode === 'hybrid' && imageCampaign && template.imageSettings?.model === 'local-sample-renderer';
-  if (template.automationMode === 'ai' && imageCampaign && template.imageSettings?.model === 'local-sample-renderer') throw new Error('AI mode needs the connected Gemini image model; local sample images are for Hybrid testing only.');
+  const localSampleImage = imageCampaign && template.imageSettings?.model === 'local-sample-renderer';
   const localVideoModel = !imageCampaign ? template.videoSettings?.model : '';
   const localSampleVideo = ['local-sample-renderer', 'local-html-mp4'].includes(localVideoModel);
   reportProgress(onProgress, 'trends');
@@ -149,7 +148,7 @@ async function prepareCampaign(template, slotAt, onProgress) {
     const compactInspirations = (template.inspirationReferences || []).slice(0, 12).map(({ id, label, url, included, priority, influence, elements, notes }) => ({ id, label, url, included, priority, influence, elements, notes }));
     const scriptResponse = await fetch('/api/idea-board', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: campaignContext, template: compactScriptTemplate, inspirationReferences: compactInspirations, history: [], maxOutputTokens: 900, generationMode: imageCampaign ? 'image' : 'video' }),
+      body: JSON.stringify({ prompt: campaignContext, template: compactScriptTemplate, inspirationReferences: compactInspirations, history: [], maxOutputTokens: imageCampaign ? 900 : 1800, generationMode: imageCampaign ? 'image' : 'video' }),
     });
     scriptResult = await readJson(scriptResponse);
     if (!scriptResponse.ok || !scriptResult.text) throw new Error(scriptResult.error || 'Could not prepare the scheduled campaign script.');

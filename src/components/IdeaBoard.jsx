@@ -10,9 +10,10 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [maxOutputTokens, setMaxOutputTokens] = useState(900);
+  const [maxOutputTokens, setMaxOutputTokens] = useState(700);
   const [keywordInput, setKeywordInput] = useState('');
   const generationMode = template.ideaBoard?.generationMode || 'video';
+  const outputTokenLimit = generationMode === 'video' ? Math.max(300, Math.min(2300, maxOutputTokens)) : Math.min(1400, Math.max(300, maxOutputTokens));
   const messages = template.ideaBoard?.messages || [];
   const script = template.ideaBoard?.script || '';
   const activeInspirations = (template.inspirationReferences || [])
@@ -60,13 +61,14 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
         influence: Number(reference.influence ?? 50),
         elements: (reference.elements || []).slice(0, 8).map((item) => String(item).slice(0, 50)),
         notes: String(reference.notes || '').slice(0, 400),
+        palette: Array.isArray(reference.palette) ? reference.palette.slice(0, 5).map((color) => ({ name: String(color.name || '').slice(0, 40), hex: String(color.hex || '').slice(0, 7) })) : [],
       }));
       const requestBody = JSON.stringify({
         prompt: brief,
         template: compactTemplate,
         inspirationReferences: compactInspirations,
         history: modeHistory,
-        maxOutputTokens,
+        maxOutputTokens: outputTokenLimit,
         generationMode,
       });
       const response = await fetch('/api/idea-board', {
@@ -119,7 +121,7 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
         {error && <div role="alert" className="mx-5 mb-3 rounded-lg border border-rose-400/20 bg-rose-400/5 px-3 py-2 text-xs text-rose-200">{error}</div>}
         <form onSubmit={generate} className="border-t border-white/10 bg-[#262626] p-4 sm:p-5">
           <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} maxLength={2000} placeholder={generationMode === 'image' ? 'E.g. Create a clean, optimistic product image for a small business analytics launch. Show a founder at their desk with warm natural light, using our brand palette.' : 'E.g. Write a 20-second Reel explaining how our analytics dashboard helps small teams spot wasted ad spend. Keep it practical, no hype.'} className="w-full resize-y rounded-xl border border-white/10 bg-[#1F1F1F] p-3 text-sm text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" />
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-[11px] text-white/50">Draft length<input type="range" min="300" max="1400" step="100" value={maxOutputTokens} onChange={(event) => setMaxOutputTokens(Number(event.target.value))} className="w-24 accent-[#10B981]" /><span className="font-mono">{maxOutputTokens} tokens max</span></label><button disabled={!prompt.trim() || busy} className="inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40">{busy ? 'Generating…' : generationMode === 'image' ? 'Generate image prompt' : 'Generate / reply'}<Send className="h-3.5 w-3.5" /></button></div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-[11px] text-white/50">Draft detail<input type="range" min="300" max={generationMode === 'video' ? 2300 : 1400} step="100" value={outputTokenLimit} onChange={(event) => setMaxOutputTokens(Number(event.target.value))} className="w-24 accent-[#10B981]" /><span className="font-mono">{outputTokenLimit} tokens max</span></label><button disabled={!prompt.trim() || busy} className="inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40">{busy ? 'Generating…' : generationMode === 'image' ? 'Generate image prompt' : 'Generate / reply'}<Send className="h-3.5 w-3.5" /></button></div>
         </form>
       </div>
       <section className="space-y-3 rounded-xl border border-[#10B981]/20 bg-[#10B981]/5 p-4"><div><p className="text-xs font-semibold text-emerald-100">Keywords guiding this chatbot</p><p className="mt-1 text-[10px] text-white/45">Add several topics or remove any that don’t fit. The chatbot receives the full selected set.</p></div><div className="flex flex-wrap gap-2">{template.trendKeywords?.length ? template.trendKeywords.map((keyword) => <span key={keyword} className="inline-flex items-center gap-1 rounded-full border border-[#10B981]/20 bg-black/10 py-1 pl-2.5 pr-1.5 text-[10px] text-emerald-50/80">{keyword}<button type="button" aria-label={`Remove ${keyword}`} onClick={() => removeKeyword(keyword)} className="rounded-full p-0.5 text-white/45 hover:bg-white/10 hover:text-white"><X className="h-3 w-3" /></button></span>) : <span className="text-[10px] text-white/40">No keywords selected yet. Add some here or choose trends in Trend Radar.</span>}</div><div className="flex max-w-xl gap-2"><input value={keywordInput} onChange={(event) => setKeywordInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addKeyword(); } }} maxLength={80} placeholder="Add a keyword or topic" className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-xs text-white placeholder:text-white/30 focus:border-[#10B981] focus:outline-none" /><button type="button" onClick={addKeyword} disabled={!keywordInput.trim() || (template.trendKeywords || []).length >= 20} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 px-3 text-xs font-semibold text-white/70 hover:bg-white/5 disabled:opacity-40"><Plus className="h-3.5 w-3.5" />Add</button></div></section>
