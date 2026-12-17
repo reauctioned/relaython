@@ -4,6 +4,7 @@ import {
   Plus,
   ExternalLink,
   Users,
+  Hand,
   LayoutGrid,
   Grid2X2,
   ChevronDown,
@@ -185,8 +186,16 @@ export default function App() {
 
   // Create Modal state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [createStep, setCreateStep] = useState(0);
   const [deleteTemplateOpen, setDeleteTemplateOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newMode, setNewMode] = useState('manual');
+  const [newBrandUrl, setNewBrandUrl] = useState('');
+  const [newReferenceUrls, setNewReferenceUrls] = useState('');
+  const [newPostsPerWeek, setNewPostsPerWeek] = useState(3);
+  const [newPostingTime, setNewPostingTime] = useState('10:00');
+  const [newMediaType, setNewMediaType] = useState('video');
+  const [createTemplateError, setCreateTemplateError] = useState('');
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
 
@@ -194,13 +203,35 @@ export default function App() {
 
   const handleOpenCreate = () => {
     setNewName('');
+    setCreateStep(0);
+    setNewMode('manual');
+    setNewBrandUrl('');
+    setNewReferenceUrls('');
+    setNewPostsPerWeek(3);
+    setNewPostingTime('10:00');
+    setNewMediaType('video');
+    setCreateTemplateError('');
     setAgreedTerms(false);
     setIsCreateOpen(true);
   };
 
-  const handleCreateSubmit = (e) => {
-    e.preventDefault();
+  const createTemplate = (skipSetup = false) => {
     if (!newName.trim() || !agreedTerms) return;
+    const referenceInput = skipSetup ? '' : newReferenceUrls;
+    const inspirationReferences = referenceInput.split(/\r?\n/).map((value) => value.trim()).filter(Boolean).map((value, index) => {
+      let parsed;
+      try { parsed = new URL(value); } catch { return null; }
+      if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+      return { id: `inspiration-${Date.now()}-${index}`, url: parsed.href, label: parsed.hostname.replace(/^www\./, ''), notes: '', priority: index ? 'secondary' : 'primary', influence: index ? 50 : 100, elements: ['visual-style'], included: true, addedAt: new Date().toISOString() };
+    }).filter(Boolean).slice(0, 50);
+    if (referenceInput.split(/\r?\n/).map((value) => value.trim()).filter(Boolean).length !== inspirationReferences.length) {
+      setCreateTemplateError('Check the reference links. Use a full http or https URL on each line.');
+      return;
+    }
+    setCreateTemplateError('');
+    let brandUrl = '';
+    try { const parsed = new URL(skipSetup ? '' : newBrandUrl.trim()); if (['http:', 'https:'].includes(parsed.protocol)) brandUrl = parsed.href; } catch { /* optional field */ }
+    const localTime = skipSetup ? '10:00' : (newPostingTime || '10:00');
     const nextNum = templates.reduce((max, template) => {
       const codeNumber = Number(template.code?.replace(/^T/, '')) || 0;
       return Math.max(max, codeNumber);
@@ -214,12 +245,39 @@ export default function App() {
       tags: '',
       tone: 'Corporate Authoritative',
       creditCap: 100,
+      automationMode: newMode,
+      inspirationReferences,
+      ...(brandUrl ? { styleVault: { brandUrl } } : {}),
+      automationSchedule: {
+        enabled: false,
+        postsPerWeek: skipSetup ? 3 : Math.max(1, Math.min(7, Number(newPostsPerWeek) || 3)),
+        localTime,
+        postingTimes: [localTime],
+        mediaType: skipSetup ? 'video' : newMediaType,
+        region: 'NP',
+        prepLeadHours: 24,
+        weeklySpendCapUsd: 0,
+        destinations: ['facebook'],
+      },
       createdAt: Date.now(),
     };
     setTemplates((prev) => [...prev, created]);
     setIsCreateOpen(false);
     setSelectedTemplateId(newId);
     setWorkspaceTab('general');
+  };
+
+  const handleCreateSubmit = (event) => {
+    event.preventDefault();
+    if (createStep === 0) {
+      if (newName.trim()) setCreateStep(1);
+      return;
+    }
+    if (createStep === 1) {
+      if (agreedTerms) setCreateStep(2);
+      return;
+    }
+    createTemplate();
   };
 
   const updateSelectedTemplate = (updates) => {
@@ -918,68 +976,43 @@ export default function App() {
 
       {/* Create Template Modal (Image 1 style) */}
       {isCreateOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <form
-            onSubmit={handleCreateSubmit}
-            className="w-full max-w-md rounded-xl bg-[#262626] border border-white/10 p-6 space-y-5 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#FCFDFB]">
-                Create a new template
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsCreateOpen(false)}
-                className="text-white/50 hover:text-white transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <form onSubmit={handleCreateSubmit} className="w-full max-w-lg overflow-hidden rounded-3xl border border-white/10 bg-[#202323] shadow-[0_30px_100px_rgba(0,0,0,0.6)]">
+            <div className="relative overflow-hidden border-b border-white/[0.07] px-6 pb-5 pt-6 sm:px-8">
+              <div className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-[#10B981]/10 blur-3xl" />
+              <div className="relative flex items-start justify-between gap-4">
+                <div><p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#10B981]">Template setup · 0{createStep + 1} / 03</p><h2 className="mt-2 text-xl font-bold text-[#FCFDFB]">{['Give it a name', 'Pick your workflow', 'Add a few details'][createStep]}</h2><p className="mt-1 text-xs text-white/45">{['Start with a clear name. You can change it any time.', 'Choose how much control you want over each campaign.', 'Optional now. You can edit everything in the template.'][createStep]}</p></div>
+                <button type="button" onClick={() => setIsCreateOpen(false)} aria-label="Close template setup" className="rounded-full border border-white/10 bg-white/[0.04] p-2 text-white/50 transition hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
+              </div>
+              <div className="relative mt-5 flex gap-2" aria-label="Setup progress">{[0, 1, 2].map((step) => <div key={step} className={`h-1 flex-1 rounded-full transition-all duration-500 ${step <= createStep ? 'bg-[#10B981] shadow-[0_0_12px_rgba(16,185,129,0.45)]' : 'bg-white/10'}`} />)}</div>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-[#FCFDFB] block">
-                Name <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                autoFocus
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g. Weekly Tech News Digest"
-                className="w-full h-10 px-3 rounded-lg bg-[#1F1F1F] border border-white/15 text-sm text-[#FCFDFB] focus:outline-none focus:border-[#10B981]"
-              />
+            <div key={createStep} className="px-6 py-6 transition-all duration-300 sm:px-8">
+              {createStep === 0 && <div className="space-y-5 py-4">
+                <div className="rounded-2xl border border-white/[0.07] bg-[#181b1b] p-5"><label htmlFor="new-template-name" className="mb-2 block text-xs font-semibold text-white/70">Template name</label><input id="new-template-name" type="text" required autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="e.g. Weekly Tech News" className="h-14 w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 text-base text-white outline-none transition placeholder:text-white/25 focus:border-[#10B981]/70 focus:bg-[#10B981]/[0.03]" /><p className="mt-3 text-[10px] text-white/35">A name helps your team find this campaign later.</p></div>
+              </div>}
+
+              {createStep === 1 && <div className="space-y-3">
+                {[
+                  ['manual', 'Manual', 'You shape the idea, generate media, and approve each post.', <Hand className="h-5 w-5" />],
+                  ['hybrid', 'Hybrid', 'AI prepares the campaign. You review and approve before publishing.', <Users className="h-5 w-5" />],
+                  ['ai', 'AI', 'AI prepares and publishes on the schedule you configure.', <Bot className="h-5 w-5" />],
+                ].map(([mode, label, detail, Icon]) => <button key={mode} type="button" onClick={() => setNewMode(mode)} className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-200 ${newMode === mode ? 'border-[#10B981]/60 bg-[#10B981]/[0.08] shadow-[0_0_28px_rgba(16,185,129,0.08)]' : 'border-white/[0.08] bg-[#181b1b] hover:border-white/20 hover:bg-white/[0.03]'}`}><span className={`rounded-xl border p-3 transition ${newMode === mode ? 'border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]' : 'border-white/10 bg-white/[0.03] text-white/50 group-hover:text-white/80'}`}>{Icon}</span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-white/90">{label}</span><span className="mt-1 block text-[11px] leading-relaxed text-white/45">{detail}</span></span><span className={`flex h-5 w-5 items-center justify-center rounded-full border transition ${newMode === mode ? 'border-[#10B981] bg-[#10B981] text-[#10201b]' : 'border-white/15 text-transparent'}`}><Check className="h-3 w-3" /></span></button>)}
+                {newMode === 'ai' && <p className="rounded-xl border border-amber-300/15 bg-amber-300/[0.04] px-4 py-3 text-[10px] leading-relaxed text-amber-100/65">AI publishing only starts after you configure and enable a schedule inside the template.</p>}
+                <label className="flex items-start gap-2.5 rounded-xl pt-2 text-[10px] leading-relaxed text-white/50"><input type="checkbox" checked={agreedTerms} onChange={(event) => setAgreedTerms(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#10B981]" /><span>By continuing, you agree to the Technergy <span className="text-[#10B981]">Brand-Safe Media Terms</span> and <span className="text-[#10B981]">Harness Policy</span>.</span></label>
+              </div>}
+
+              {createStep === 2 && <div className="max-h-[52vh] space-y-4 overflow-y-auto pr-1">
+                <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#181b1b] p-4"><div><h3 className="text-xs font-semibold text-white/85">Brand and inspiration <span className="font-normal text-white/35">· optional</span></h3><p className="mt-1 text-[10px] text-white/40">We’ll place these in the matching sections of your template.</p></div><label className="block text-[10px] text-white/55">Brand website<input type="url" value={newBrandUrl} onChange={(event) => setNewBrandUrl(event.target.value)} placeholder="https://yourbrand.com" className="mt-1.5 h-10 w-full rounded-lg border border-white/10 bg-[#242828] px-3 text-xs text-white placeholder:text-white/25 outline-none focus:border-[#10B981]/60" /></label><label className="block text-[10px] text-white/55">Inspiration links <span className="text-white/30">· one per line</span><textarea rows={2} value={newReferenceUrls} onChange={(event) => { setNewReferenceUrls(event.target.value); setCreateTemplateError(''); }} placeholder="https://example.com/campaign" className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#242828] p-3 text-xs text-white placeholder:text-white/25 outline-none focus:border-[#10B981]/60" /></label>{createTemplateError && <p role="alert" className="text-[10px] text-rose-200">{createTemplateError}</p>}</section>
+                <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#181b1b] p-4"><div className="flex items-start justify-between gap-3"><div><h3 className="text-xs font-semibold text-white/85">Schedule idea</h3><p className="mt-1 text-[10px] text-white/40">Suggested start: 3 posts weekly at 10:00 local time.</p></div><span className="rounded-full border border-[#10B981]/20 bg-[#10B981]/[0.06] px-2 py-1 text-[9px] font-medium text-emerald-200/80">Saved paused</span></div><div className="grid grid-cols-3 gap-2"><label className="text-[9px] text-white/50">Posts / week<input type="number" min="1" max="7" value={newPostsPerWeek} onChange={(event) => setNewPostsPerWeek(event.target.value)} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-[#242828] px-2 text-xs text-white outline-none focus:border-[#10B981]/60" /></label><label className="text-[9px] text-white/50">Local time<input type="time" value={newPostingTime} onChange={(event) => setNewPostingTime(event.target.value)} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-[#242828] px-2 text-xs text-white outline-none focus:border-[#10B981]/60" /></label><label className="text-[9px] text-white/50">Format<select value={newMediaType} onChange={(event) => setNewMediaType(event.target.value)} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-[#242828] px-2 text-xs text-white outline-none focus:border-[#10B981]/60"><option value="video">Video</option><option value="image">Image</option></select></label></div></section>
+              </div>}
             </div>
 
-            <label className="flex items-start gap-2.5 text-xs text-white/75 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={agreedTerms}
-                onChange={(e) => setAgreedTerms(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded border-white/20 bg-[#1F1F1F] accent-[#10B981]"
-              />
-              <span>
-                By clicking Create, you agree to the Technergy{' '}
-                <span className="text-[#10B981]">Brand-Safe Media Terms</span> and{' '}
-                <span className="text-[#10B981]">Harness Policy</span>.
-              </span>
-            </label>
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => setIsCreateOpen(false)}
-                className="h-10 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-[#FCFDFB] transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!newName.trim() || !agreedTerms}
-                className="h-10 rounded-lg bg-[#10B981] hover:bg-[#2d626e] disabled:opacity-40 disabled:pointer-events-none text-xs font-bold text-[#101719] transition-colors"
-              >
-                Create
-              </button>
+            <div className="flex items-center justify-between border-t border-white/[0.07] bg-black/10 px-6 py-4 sm:px-8">
+              {createStep > 0 ? <button type="button" onClick={() => { setCreateTemplateError(''); setCreateStep(createStep - 1); }} className="rounded-lg px-3 py-2 text-xs font-semibold text-white/50 transition hover:bg-white/5 hover:text-white">Back</button> : <button type="button" onClick={() => setIsCreateOpen(false)} className="rounded-lg px-3 py-2 text-xs font-semibold text-white/50 transition hover:bg-white/5 hover:text-white">Cancel</button>}
+              {createStep === 0 ? <button type="submit" disabled={!newName.trim()} className="inline-flex items-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs font-bold text-[#101719] shadow-[0_5px_20px_rgba(16,185,129,0.15)] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40">Choose a mode <span aria-hidden="true">→</span></button>
+                : createStep === 1 ? <button type="submit" disabled={!agreedTerms} className="inline-flex items-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-xs font-bold text-[#101719] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40">Next <span aria-hidden="true">→</span></button>
+                  : <div className="flex items-center gap-2"><button type="button" onClick={() => createTemplate(true)} className="rounded-lg px-3 py-2 text-[10px] font-semibold text-white/45 transition hover:bg-white/5 hover:text-white">Skip setup</button><button type="submit" className="rounded-xl bg-[#10B981] px-5 py-2.5 text-xs font-bold text-[#101719] transition hover:bg-emerald-300">Create template</button></div>}
             </div>
           </form>
         </div>
