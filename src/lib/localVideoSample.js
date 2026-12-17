@@ -1,3 +1,58 @@
+export function getLocalVideoSceneSettings(template) {
+  const style = template.styleVault || {};
+  const colors = Array.isArray(style.colorPalette) ? style.colorPalette.filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '')) : [];
+  const cueColors = String(style.colorCues || '').match(/#[0-9a-f]{3}(?:[0-9a-f]{3})?\b/gi) || [];
+  const roleColor = (role) => colors.find((color) => String(color.role || '').toLowerCase().includes(role))?.hex;
+  const luminance = (hex) => {
+    const values = hex.slice(1).match(/.{2}/g).map((part) => parseInt(part, 16) / 255).map((value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2);
+    return .2126 * values[0] + .7152 * values[1] + .0722 * values[2];
+  };
+  const darkBrandColor = colors.find((color) => luminance(color.hex) < .32)?.hex;
+  const background = roleColor('background') || darkBrandColor || '#10232A';
+  const palette = {
+    bg: background,
+    primary: roleColor('primary') || colors[0]?.hex || cueColors[0] || '#224b55',
+    secondary: roleColor('secondary') || colors[1]?.hex || cueColors[1] || '#10B981',
+    accent: roleColor('accent') || colors[2]?.hex || cueColors[2] || '#ffd34d',
+    text: roleColor('text') || (luminance(background) < .45 ? '#FFFFFF' : '#101719'),
+    shadow: roleColor('shadow') || '#081015',
+  };
+  const inspirationReferences = (template.inspirationReferences || [])
+    .filter((reference) => reference?.included !== false && Number(reference?.influence ?? 50) > 0)
+    .slice(0, 12)
+    .map(({ label, priority, influence, elements, notes }) => ({ label, priority, influence, elements, notes }));
+  const inspirationStyle = [style.visualStyle, template.tone].filter(Boolean).join(' · ');
+  const script = String(template.ideaBoard?.script || '');
+  const ctaText = script.match(/(?:call\s+to\s+action|cta)\s*:\s*([^\n]+)/i)?.[1]?.replace(/[*_`]/g, '').trim().slice(0, 100)
+    || String(style.preferredPhrases || '').split(/[\n.!?]/)[0].trim().slice(0, 100)
+    || 'Discover more';
+  return {
+    brandName: style.brandName || template.title,
+    badgeText: template.code ? `${template.code} · CAMPAIGN` : 'CAMPAIGN IDEA',
+    ctaText,
+    palette,
+    inspirationStyle,
+    trendKeywords: template.trendKeywords || [],
+    trendAngles: template.trendAngles || {},
+    inspirationReferences,
+  };
+}
+
+export async function renderHtmlMp4(options) {
+  const response = await fetch('/api/render-local-video', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw new Error(result.error || 'Local MP4 rendering failed.');
+  }
+  const blob = await response.blob();
+  if (blob.type !== 'video/mp4') throw new Error('The local renderer returned an unsupported video file.');
+  return blob;
+}
+
 export async function renderLocalSample({ title, script, prompt, style, duration, aspectRatio }) {
   const canvas = document.createElement('canvas');
   canvas.width = aspectRatio === '9:16' ? 360 : 640;

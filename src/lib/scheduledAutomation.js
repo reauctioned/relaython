@@ -1,7 +1,7 @@
 import { readImageAsset, readVideoAsset, storeImageAsset, storeVideoAsset } from './mediaAssets';
 import { convertToPng, createLocalSample } from './localImageSample';
 import { loadTemplateBrandInputs } from './brandAssets';
-import { renderLocalSample } from './localVideoSample';
+import { getLocalVideoSceneSettings, renderLocalSample, renderHtmlMp4 } from './localVideoSample';
 
 const RATES = { '360p': 0.023, '720p': 0.07, '1080p': 0.104 };
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -77,7 +77,8 @@ async function prepareCampaign(template, slotAt, onProgress) {
   if (imageCampaign && destinations.includes('youtube')) throw new Error('YouTube publishing requires a video. Remove YouTube or change the campaign media to video.');
   const localSampleImage = template.automationMode === 'hybrid' && imageCampaign && template.imageSettings?.model === 'local-sample-renderer';
   if (template.automationMode === 'ai' && imageCampaign && template.imageSettings?.model === 'local-sample-renderer') throw new Error('AI mode needs the connected Gemini image model; local sample images are for Hybrid testing only.');
-  const localSampleVideo = !imageCampaign && template.videoSettings?.model === 'local-sample-renderer';
+  const localVideoModel = !imageCampaign ? template.videoSettings?.model : '';
+  const localSampleVideo = ['local-sample-renderer', 'local-html-mp4'].includes(localVideoModel);
   reportProgress(onProgress, 'trends');
   if (!destinations.length || destinations.some((id) => !['facebook', 'youtube'].includes(id))) throw new Error('Select at least one supported social destination for this campaign.');
   if (destinations.includes('facebook')) {
@@ -93,7 +94,7 @@ async function prepareCampaign(template, slotAt, onProgress) {
   const videoSettings = template.videoSettings || {};
   const imageSettings = template.imageSettings || {};
   const brandAssets = await loadTemplateBrandInputs(template);
-  const duration = Math.max(3, Math.min(15, Math.round(Number(videoSettings.duration) || 8)));
+  const duration = Math.max(3, Math.min(localVideoModel === 'local-html-mp4' ? 20 : localVideoModel === 'local-sample-renderer' ? 20 : 15, Math.round(Number(videoSettings.duration) || 8)));
   const aspectRatio = imageCampaign
     ? (['1:1', '4:5', '9:16', '16:9', '4:3', '3:2'].includes(imageSettings.aspectRatio) ? imageSettings.aspectRatio : '1:1')
     : (['9:16', '16:9'].includes(videoSettings.aspectRatio) ? videoSettings.aspectRatio : '9:16');
@@ -123,15 +124,32 @@ async function prepareCampaign(template, slotAt, onProgress) {
     `Write one polished, natural caption in the brand voice. Use trend keywords only as inspiration when they clearly fit this campaign: never paste a raw search query, list keywords, or write phrases such as “Timely reference.” Turn a relevant topic into a concise, readable hashtag (for example, “car accident lawyer near me” may become #CarAccidentLawyer); skip any trend that does not fit. Finish the caption with 2–4 relevant hashtags. Include the complete caption and hashtags under one “Caption:” label.`,
   ].join('\n');
   let scriptResult;
-  if (localSampleImage || localSampleVideo) {
+  if (localSampleImage || localVideoModel === 'local-sample-renderer') {
     const sampleTag = String(template.title || 'Technergy').replace(/[^a-z0-9]/gi, '').slice(0, 24) || 'Technergy';
     scriptResult = { text: imageCampaign
       ? `Concept: ${template.title} campaign sample\nImage prompt: A clean social campaign visual about ${template.description || template.title}, with a clear focal point, balanced composition, and the selected brand colors.\nCaption: A fresh idea from ${template.title}. Explore what makes this story worth sharing. #${sampleTag} #FreshIdeas`
       : `Hook: ${template.title} in a fresh new light.\nVisual: A short branded motion sample about ${template.description || template.title}.\nCaption: Discover a fresh idea from ${template.title}. Follow along for more. #${sampleTag} #FreshIdeas`, model: 'local-sample-draft', usage: null };
   } else {
+    const scriptStyle = template.styleVault || {};
+    const compactScriptTemplate = {
+      title: String(template.title || '').slice(0, 120),
+      description: String(template.description || '').slice(0, 600),
+      tone: String(template.tone || '').slice(0, 240),
+      tags: String(template.tags || '').slice(0, 300),
+      trendKeywords,
+      trendAngles: Object.fromEntries(trendKeywords.filter((keyword) => template.trendAngles?.[keyword]).slice(0, 20).map((keyword) => [keyword, String(template.trendAngles[keyword]).slice(0, 300)])),
+      styleVault: {
+        voice: String(scriptStyle.voice || '').slice(0, 500),
+        visualStyle: String(scriptStyle.visualStyle || '').slice(0, 600),
+        preferredPhrases: String(scriptStyle.preferredPhrases || '').slice(0, 400),
+        avoidList: String(scriptStyle.avoidList || '').slice(0, 400),
+        colorCues: String(scriptStyle.colorCues || '').slice(0, 240),
+      },
+    };
+    const compactInspirations = (template.inspirationReferences || []).slice(0, 12).map(({ id, label, url, included, priority, influence, elements, notes }) => ({ id, label, url, included, priority, influence, elements, notes }));
     const scriptResponse = await fetch('/api/idea-board', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: campaignContext, template: { ...template, trendKeywords }, history: [], maxOutputTokens: 900, generationMode: imageCampaign ? 'image' : 'video' }),
+      body: JSON.stringify({ prompt: campaignContext, template: compactScriptTemplate, inspirationReferences: compactInspirations, history: [], maxOutputTokens: 900, generationMode: imageCampaign ? 'image' : 'video' }),
     });
     scriptResult = await readJson(scriptResponse);
     if (!scriptResponse.ok || !scriptResult.text) throw new Error(scriptResult.error || 'Could not prepare the scheduled campaign script.');
@@ -188,7 +206,10 @@ async function prepareCampaign(template, slotAt, onProgress) {
       'Create concise short-form visuals; do not render readable text into the frames.',
     ].filter(Boolean).join('\n\n');
     let blob;
-    if (localSampleVideo) {
+    if (localVideoModel === 'local-html-mp4') {
+      const palette = (template.styleVault?.colorPalette || []).map((color) => color.hex).filter((color) => /^#[0-9a-f]{6}$/i.test(color));
+      blob = await renderHtmlMp4({ ...getLocalVideoSceneSettings({ ...template, trendKeywords }), title: template.title, script: scriptResult.text, prompt: visualPrompt, visualStyle: template.styleVault?.visualStyle || '', tagline: template.styleVault?.preferredPhrases || '', colors: palette, duration, aspectRatio, resolution });
+    } else if (localSampleVideo) {
       blob = await renderLocalSample({ title: template.title, script: scriptResult.text, prompt: visualPrompt, style: template.styleVault?.visualStyle || '', duration, aspectRatio });
     } else {
       const videoResponse = await fetch('/api/generate-video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: visualPrompt, duration, aspectRatio, resolution, maxSpendUsd, brandAssets }) });
@@ -198,7 +219,7 @@ async function prepareCampaign(template, slotAt, onProgress) {
     if (!blob.type.startsWith('video/')) throw new Error('The video provider returned an unsupported file.');
     const videoId = `video-${template.id}-${Date.now()}`;
     await storeVideoAsset(videoId, blob);
-    videoJob = { id: videoId, status: 'completed', createdAt, model: localSampleVideo ? 'Local sample renderer · not AI generated' : 'gemini-omni-1.2-flash', duration, aspectRatio, resolution, channels: ['facebook-reels'], estimatedCostUsd, mimeType: blob.type, sizeBytes: blob.size, assetId: videoId, automated: true, sampleOnly: localSampleVideo };
+    videoJob = { id: videoId, status: 'completed', createdAt, model: localVideoModel === 'local-html-mp4' ? 'Local deterministic HTML scene · MP4 · not AI generated' : localSampleVideo ? 'Local sample renderer · not AI generated' : 'gemini-omni-1.2-flash', duration, aspectRatio, resolution, channels: ['facebook-reels'], estimatedCostUsd, mimeType: blob.type, sizeBytes: blob.size, assetId: videoId, automated: true, sampleOnly: localSampleVideo };
   }
   const caption = pickCaption(scriptResult.text, template.postCaption || `A new idea from ${template.title}.`);
   return {
