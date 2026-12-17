@@ -33,6 +33,7 @@ import {
   Trash2,
   Shield,
   Search,
+  Clock3,
 } from 'lucide-react';
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
@@ -580,6 +581,12 @@ export default function App() {
     </div>;
   };
 
+  const recentHomeTemplates = [...templates].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
+  const homeTemplatesWithSchedules = [
+    ...recentHomeTemplates,
+    ...templates.filter((template) => template.automationSchedule?.enabled && !recentHomeTemplates.some((recent) => recent.id === template.id)),
+  ];
+
   return (
     <div className="min-h-screen bg-[#1F1F1F] text-[#FCFDFB] flex flex-col">
       {/* Top Bar */}
@@ -796,12 +803,12 @@ export default function App() {
               </button>
             </div>
             <section className="space-y-3">
-              <h2 className="text-sm font-semibold">Recently saved</h2>
+              <div><h2 className="text-sm font-semibold">Recently saved &amp; scheduled</h2><p className="mt-1 text-[10px] text-white/40">Scheduled templates stay listed here even when they aren’t among the five most recent.</p></div>
               {templates.length ? (
                 <div className="divide-y divide-white/10 rounded-xl border border-white/10">
-                  {[...templates].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((template) => (
+                  {homeTemplatesWithSchedules.map((template) => (
                     <button key={template.id} onClick={() => { setActiveNav('templates'); setSelectedTemplateId(template.id); setWorkspaceTab('general'); }} className="flex w-full items-center justify-between gap-4 p-4 text-left hover:bg-white/[0.04]">
-                      <span className="min-w-0"><span className="block truncate text-sm font-medium">{template.title}</span><span className="text-xs text-white/50">{template.code} · {template.tone}</span></span>
+                      <span className="min-w-0"><span className="block truncate text-sm font-medium">{template.title}</span><span className="text-xs text-white/50">{template.code} · {template.tone}</span>{template.automationSchedule?.enabled && <span title="This schedule runs while Relaython and its development server are open" className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/[0.06] px-2 py-1 text-[9px] font-semibold text-emerald-200"><Clock3 className="h-3 w-3" />Schedule on · {template.automationMode === 'ai' ? 'AI' : template.automationMode === 'hybrid' ? 'Hybrid' : 'Manual'} · {Number(template.automationSchedule.postsPerWeek) || 1}/week</span>}</span>
                       <span className="text-xs text-[#10B981]">Open →</span>
                     </button>
                   ))}
