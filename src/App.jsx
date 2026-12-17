@@ -47,7 +47,7 @@ import OperationalModes from './components/OperationalModes';
 import InsightsDashboard from './components/InsightsDashboard';
 import StyleVaultAssets from './components/StyleVaultAssets';
 import { processScheduledCampaign, processScheduledReplies } from './lib/scheduledAutomation';
-import { deleteTemplateMediaAssets } from './lib/mediaAssets';
+import { cloneTemplateMediaAssets, deleteTemplateMediaAssets } from './lib/mediaAssets';
 
 const TONES = [
   'Corporate Authoritative',
@@ -88,6 +88,13 @@ function loadTemplateGroups() {
   }
 }
 
+function remapAssetReferences(value, mapping) {
+  if (typeof value === 'string') return mapping[value] || value;
+  if (Array.isArray(value)) return value.map((item) => remapAssetReferences(item, mapping));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, remapAssetReferences(item, mapping)]));
+  return value;
+}
+
 const DEFAULT_TEMPLATES = [
   {
     id: '1579163256004673618',
@@ -114,7 +121,7 @@ function loadTemplates() {
 }
 
 export default function App() {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia('(min-width: 768px)').matches);
   const [activeNav, setActiveNav] = useState('templates');
   const [viewSize, setViewSize] = useState('small');
   const [sortBy, setSortBy] = useState('date');
@@ -126,6 +133,10 @@ export default function App() {
   const [groupName, setGroupName] = useState('');
   const [groupColor, setGroupColor] = useState(GROUP_COLORS[0].id);
   const [groupTemplateIds, setGroupTemplateIds] = useState([]);
+  const [templateContextMenu, setTemplateContextMenu] = useState(null);
+  const [copyingTemplate, setCopyingTemplate] = useState(false);
+  const [templateCopyError, setTemplateCopyError] = useState('');
+  const templateMenuRef = useRef(null);
   const [automationRuns, setAutomationRuns] = useState({});
   const automationTemplatesRef = useRef(templates);
   const automationLocksRef = useRef(new Set());
@@ -152,6 +163,14 @@ export default function App() {
     try { window.localStorage.setItem(TEMPLATE_GROUPS_STORAGE_KEY, JSON.stringify(templateGroups)); }
     catch (error) { console.error('Unable to save template groups locally.', error); }
   }, [templateGroups]);
+
+  useEffect(() => {
+    if (!templateContextMenu) return undefined;
+    const frame = window.requestAnimationFrame(() => templateMenuRef.current?.focus());
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setTemplateContextMenu(null); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => { window.cancelAnimationFrame(frame); window.removeEventListener('keydown', closeOnEscape); };
+  }, [templateContextMenu]);
 
   useEffect(() => {
     let stopped = false;
@@ -342,6 +361,78 @@ export default function App() {
     setGroupModalOpen(false);
   };
 
+  const createTemplateCopy = async (sourceId, copyStyleOnly = false) => {
+    const source = templates.find((template) => template.id === sourceId);
+    if (!source || copyingTemplate) return;
+    setCopyingTemplate(true);
+    setTemplateCopyError('');
+    const newId = `${Date.now()}${Math.floor(Math.random() * 10000)}`;
+    const codeNumber = templates.reduce((max, template) => Math.max(max, Number(template.code?.replace(/^T/, '')) || 0), 0) + 1;
+    try {
+      const assetMap = await cloneTemplateMediaAssets(source, newId, { includeCampaignMedia: !copyStyleOnly });
+      const timestamp = Date.now();
+      let created;
+      if (copyStyleOnly) {
+        created = {
+          id: newId,
+          code: `T${codeNumber}`,
+          title: `${source.title} Style`,
+          description: '',
+          tags: '',
+          tone: source.tone || 'Corporate Authoritative',
+          creditCap: source.creditCap || 100,
+          coverImage: source.coverImage || null,
+          coverPosition: source.coverPosition ? { ...source.coverPosition } : undefined,
+          coverZoom: source.coverZoom || 1,
+          styleVault: remapAssetReferences(JSON.parse(JSON.stringify(source.styleVault || {})), assetMap),
+          automationMode: 'manual',
+          automationSchedule: { enabled: false, postsPerWeek: 3, localTime: '10:00', postingTimes: ['10:00'], mediaType: 'video', region: 'NP', prepLeadHours: 24, weeklySpendCapUsd: 0, destinations: ['facebook'] },
+          createdAt: timestamp,
+        };
+      } else {
+        created = remapAssetReferences(JSON.parse(JSON.stringify(source)), assetMap);
+        created = {
+          ...created,
+          id: newId,
+          code: `T${codeNumber}`,
+          title: `${source.title} (Duplicate)`,
+          createdAt: timestamp,
+          automationSchedule: { ...(created.automationSchedule || {}), enabled: false, nextRunAt: null, lastError: '' },
+          pendingScheduledPost: null,
+          publishReview: { status: 'needs-review' },
+          publishResult: null,
+          publishEvents: [],
+          automationEvents: [],
+          imageEvents: [],
+          videoEvents: [],
+          engagementQueue: [],
+          ...(created.imageJob ? { imageJob: { ...created.imageJob, id: `image-${newId}-${timestamp}` } } : {}),
+          ...(created.videoJob ? { videoJob: { ...created.videoJob, id: `video-${newId}`, assetId: created.videoJob.assetId || `video-${newId}` } } : {}),
+        };
+      }
+      setTemplates((current) => [...current, created]);
+      setTemplateGroups((groups) => groups.map((group) => group.templateIds.includes(sourceId) ? { ...group, templateIds: [...group.templateIds, newId] } : group));
+      setTemplateContextMenu(null);
+      setSelectedTemplateId(newId);
+      setActiveNav('templates');
+      setWorkspaceTab('general');
+    } catch (error) {
+      setTemplateCopyError(error.message || 'Could not copy this template.');
+    } finally {
+      setCopyingTemplate(false);
+    }
+  };
+
+  const showTemplateContextMenu = (event, templateId) => {
+    event.preventDefault();
+    setTemplateCopyError('');
+    setTemplateContextMenu({
+      templateId,
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 248)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 142)),
+    });
+  };
+
   const deleteSelectedTemplate = async () => {
     if (!selectedTemplate || automationRuns[selectedTemplate.id]) return;
     const templateId = selectedTemplate.id;
@@ -418,6 +509,10 @@ export default function App() {
     setWorkspaceTab('general');
   };
 
+  const closeSidebarOnMobile = () => {
+    if (window.matchMedia('(max-width: 767px)').matches) setSidebarOpen(false);
+  };
+
   const sortedTemplates = [...templates].sort((a, b) => {
     if (sortBy === 'name') return a.title.localeCompare(b.title);
     if (sortBy === 'group') {
@@ -427,6 +522,10 @@ export default function App() {
       if (!aGroup && bGroup) return 1;
       if (aGroup && !bGroup) return -1;
       return aGroup.localeCompare(bGroup) || a.title.localeCompare(b.title);
+    }
+    if (sortBy === 'mode') {
+      const modeRank = { manual: 0, hybrid: 1, ai: 2 };
+      return (modeRank[a.automationMode || 'manual'] ?? 3) - (modeRank[b.automationMode || 'manual'] ?? 3) || a.title.localeCompare(b.title);
     }
     return a.createdAt - b.createdAt;
   });
@@ -442,7 +541,14 @@ export default function App() {
     const modeLabel = ({ manual: 'Manual', hybrid: 'Hybrid', ai: 'AI' })[tpl.automationMode] || 'Manual';
     return <div
       key={tpl.id}
+      role="button"
+      tabIndex={0}
       onClick={() => { setSelectedTemplateId(tpl.id); setWorkspaceTab('general'); }}
+      onContextMenu={(event) => showTemplateContextMenu(event, tpl.id)}
+      onKeyDown={(event) => {
+        if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') showTemplateContextMenu({ preventDefault: event.preventDefault.bind(event), clientX: event.currentTarget.getBoundingClientRect().left, clientY: event.currentTarget.getBoundingClientRect().bottom }, tpl.id);
+        else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedTemplateId(tpl.id); setWorkspaceTab('general'); }
+      }}
       className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center gap-1.5 shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${templateCardSize}`}
     >
       <div className={`relative shrink-0 rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${viewSize === 'small' ? 'aspect-square w-full text-sm' : 'aspect-square w-40 max-w-full text-base'}`}>
@@ -467,7 +573,9 @@ export default function App() {
           <button
             onClick={() => setSidebarOpen((s) => !s)}
             className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors"
-            aria-label="Toggle sidebar"
+            aria-label={sidebarOpen ? 'Close navigation' : 'Open navigation'}
+            aria-expanded={sidebarOpen}
+            aria-controls="app-navigation"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -519,7 +627,9 @@ export default function App() {
       <div className="flex-1 flex">
         {/* Left Sidebar */}
         {sidebarOpen && (
-          <aside className="w-60 shrink-0 border-r border-white/10 p-3 space-y-2 hidden md:block">
+          <>
+          <button type="button" tabIndex={-1} aria-label="Close navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-x-0 bottom-0 top-14 z-30 cursor-default bg-black/60 md:hidden" />
+          <aside id="app-navigation" className="fixed bottom-0 left-0 top-14 z-40 w-72 max-w-[85vw] overflow-y-auto border-r border-white/10 bg-[#1F1F1F] p-3 shadow-2xl space-y-2 md:static md:z-auto md:h-auto md:w-60 md:max-w-none md:shrink-0 md:overflow-visible md:bg-transparent md:shadow-none">
             {!selectedTemplate ? (
               <div className="space-y-1">
                 {[
@@ -535,6 +645,7 @@ export default function App() {
                       key={item.id}
                       onClick={() => {
                         navigateTo(item.id);
+                        closeSidebarOnMobile();
                       }}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
                         isActive
@@ -551,7 +662,7 @@ export default function App() {
             ) : (
               <div className="space-y-4">
                 <button
-                  onClick={() => setSelectedTemplateId(null)}
+                  onClick={() => { setSelectedTemplateId(null); closeSidebarOnMobile(); }}
                   className="flex items-center gap-2 px-2 py-1 text-xs text-white/65 hover:text-white transition-colors"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -621,7 +732,7 @@ export default function App() {
                           return (
                             <button
                               key={item.id}
-                              onClick={() => item.danger ? setDeleteTemplateOpen(true) : setWorkspaceTab(item.id)}
+                              onClick={() => { item.danger ? setDeleteTemplateOpen(true) : setWorkspaceTab(item.id); closeSidebarOnMobile(); }}
                               disabled={Boolean(item.danger && automationRuns[selectedTemplate.id])}
                               title={item.danger && automationRuns[selectedTemplate.id] ? 'Wait for the scheduled run to finish before deleting' : undefined}
                               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${item.danger ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40' :
@@ -642,6 +753,7 @@ export default function App() {
               </div>
             )}
           </aside>
+          </>
         )}
 
         {/* Main Content */}
@@ -655,7 +767,7 @@ export default function App() {
               <h1 className="text-3xl font-bold tracking-tight">Campaign workspace</h1>
               <p className="max-w-2xl text-sm text-white/60">Create and organize brand guided campaigns. Your saved templates are stored in this browser.</p>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               <button onClick={() => navigateTo('templates')} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#10B981]/50 transition-colors">
                 <Layers className="mb-4 h-5 w-5 text-[#10B981]" />
                 <span className="block text-2xl font-bold">{templates.length}</span>
@@ -666,11 +778,6 @@ export default function App() {
                 <Plus className="mb-4 h-5 w-5 text-[#10B981]" />
                 <span className="block text-lg font-bold">Start a campaign</span>
                 <span className="text-xs text-white/60">Create a template for a new campaign.</span>
-              </button>
-              <button onClick={() => navigateTo('templates')} className="rounded-xl border border-white/10 bg-white/[0.04] p-5 text-left hover:border-[#10B981]/50 transition-colors">
-                <ShieldCheck className="mb-4 h-5 w-5 text-[#10B981]" />
-                <span className="block text-lg font-bold">Template style vaults</span>
-                <span className="text-xs text-white/60">Each template keeps its own creative direction.</span>
               </button>
             </div>
             <section className="space-y-3">
@@ -738,6 +845,7 @@ export default function App() {
                     <option value="date">Date Created</option>
                     <option value="name">Name</option>
                     <option value="group">Group</option>
+                    <option value="mode">Mode</option>
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 text-white/60 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
@@ -775,7 +883,7 @@ export default function App() {
                   const color = GROUP_COLORS.find((option) => option.id === group.color) || GROUP_COLORS[0];
                   const members = sortedTemplates.filter((template) => group.templateIds.includes(template.id));
                   return <fieldset key={group.id} className="w-fit max-w-full rounded-2xl border p-3 sm:p-4" style={{ borderColor: `${color.value}55`, backgroundColor: `${color.value}0D` }}>
-                    <legend className="ml-2 px-2"><span className="inline-flex max-w-full items-center gap-2 rounded-md border px-2.5 py-1" style={{ borderColor: `${color.value}55`, backgroundColor: `${color.value}20`, color: color.value }}><span className="max-w-48 truncate text-xs font-semibold">{group.name}</span><button type="button" onClick={() => openGroupEditor(group)} aria-label={`Edit ${group.name}`} className="rounded p-1 opacity-60 transition hover:bg-black/10 hover:opacity-100"><Pencil className="h-3 w-3" /></button></span></legend>
+                    <legend className="ml-2 px-2"><span className="group/group-label inline-flex max-w-full items-center gap-0 rounded-md border py-1 pl-2.5 pr-2.5 transition-[background-color,border-color] duration-300 ease-out" style={{ borderColor: `${color.value}55`, backgroundColor: `${color.value}20`, color: color.value }}><span className="max-w-48 truncate text-xs font-semibold">{group.name}</span><button type="button" onClick={() => openGroupEditor(group)} aria-label={`Edit ${group.name}`} className="ml-0 inline-flex w-0 shrink-0 origin-left scale-x-0 overflow-hidden rounded p-0 opacity-0 transition-[width,margin,transform,opacity,padding] duration-300 ease-out group-hover/group-label:ml-1 group-hover/group-label:w-5 group-hover/group-label:scale-x-100 group-hover/group-label:p-1 group-hover/group-label:opacity-80 focus:ml-1 focus:w-5 focus:scale-x-100 focus:p-1 focus:opacity-100 hover:bg-black/10"><Pencil className="h-3 w-3 shrink-0" /></button></span></legend>
                     <div className="flex max-w-full flex-wrap gap-4">{members.map(renderTemplateCard)}</div>
                   </fieldset>;
                 })}
@@ -1029,6 +1137,19 @@ export default function App() {
             <div><h2 id="delete-template-title" className="text-lg font-bold text-rose-200">Delete {selectedTemplate.title}?</h2><p className="mt-2 text-sm leading-relaxed text-white/60">This permanently removes the template, its schedule and activity history, and its saved campaign images and videos from this browser. This cannot be undone.</p></div>
             <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button type="button" onClick={() => setDeleteTemplateOpen(false)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button type="button" onClick={deleteSelectedTemplate} disabled={Boolean(automationRuns[selectedTemplate.id])} className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button></div>
           </section>
+        </div>
+      )}
+
+      {templateContextMenu && (
+        <div className="fixed inset-0 z-[100]" onContextMenu={(event) => event.preventDefault()}>
+          <button type="button" aria-label="Close template menu" onClick={() => setTemplateContextMenu(null)} className="absolute inset-0 h-full w-full cursor-default" />
+          <div ref={templateMenuRef} tabIndex={-1} role="menu" aria-label="Template options" onClick={(event) => event.stopPropagation()} className="fixed z-[101] w-60 overflow-hidden rounded-xl border border-white/10 bg-[#252929] p-1.5 shadow-2xl outline-none" style={{ left: templateContextMenu.x, top: templateContextMenu.y }}>
+            <p className="px-2.5 pb-1.5 pt-1 text-[9px] font-bold uppercase tracking-[0.15em] text-white/35">Copy template</p>
+            <button type="button" role="menuitem" disabled={copyingTemplate} onClick={() => createTemplateCopy(templateContextMenu.templateId)} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.06] disabled:opacity-50"><Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#10B981]" /><span><span className="block text-xs font-semibold text-white/85">Duplicate with all data</span><span className="mt-0.5 block text-[9px] leading-relaxed text-white/40">Copy its content, settings, style, and saved media.</span></span></button>
+            <button type="button" role="menuitem" disabled={copyingTemplate} onClick={() => createTemplateCopy(templateContextMenu.templateId, true)} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.06] disabled:opacity-50"><Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" /><span><span className="block text-xs font-semibold text-white/85">Copy style only</span><span className="mt-0.5 block text-[9px] leading-relaxed text-white/40">Keep brand style and images; start with a blank campaign.</span></span></button>
+            {copyingTemplate && <p role="status" className="px-2.5 py-2 text-[10px] text-emerald-200">Copying template and media…</p>}
+            {templateCopyError && <p role="alert" className="px-2.5 py-2 text-[10px] text-rose-200">{templateCopyError}</p>}
+          </div>
         </div>
       )}
 
