@@ -139,6 +139,8 @@ export default function App() {
   const [groupColor, setGroupColor] = useState(GROUP_COLORS[0].id);
   const [groupTemplateIds, setGroupTemplateIds] = useState([]);
   const [templateContextMenu, setTemplateContextMenu] = useState(null);
+  const [deleteTemplateTargetId, setDeleteTemplateTargetId] = useState(null);
+  const [deleteTemplateNameInput, setDeleteTemplateNameInput] = useState('');
   const [copyingTemplate, setCopyingTemplate] = useState(false);
   const [templateCopyError, setTemplateCopyError] = useState('');
   const templateMenuRef = useRef(null);
@@ -254,6 +256,7 @@ export default function App() {
   const [copiedId, setCopiedId] = useState(false);
 
   const selectedTemplate = templates.find((t) => t.id === selectedTemplateId) || null;
+  const deleteTemplateTarget = templates.find((template) => template.id === deleteTemplateTargetId) || selectedTemplate;
 
   const handleOpenCreate = () => {
     setNewName('');
@@ -438,9 +441,17 @@ export default function App() {
     });
   };
 
+  const openDeleteTemplateConfirmation = (templateId) => {
+    setDeleteTemplateTargetId(templateId);
+    setDeleteTemplateNameInput('');
+    setTemplateContextMenu(null);
+    setDeleteTemplateOpen(true);
+  };
+
   const deleteSelectedTemplate = async () => {
-    if (!selectedTemplate || automationRuns[selectedTemplate.id]) return;
-    const templateId = selectedTemplate.id;
+    const target = templates.find((template) => template.id === deleteTemplateTargetId) || selectedTemplate;
+    if (!target || automationRuns[target.id] || deleteTemplateNameInput !== target.title) return;
+    const templateId = target.id;
     try { await deleteTemplateMediaAssets(templateId); } catch (error) { console.warn('Could not remove all cached campaign media for the deleted template.', error); }
     setTemplates((prev) => prev.filter((template) => template.id !== templateId));
     setTemplateGroups((groups) => groups.map((group) => ({ ...group, templateIds: group.templateIds.filter((id) => id !== templateId) })));
@@ -450,6 +461,8 @@ export default function App() {
     setSelectedTemplateId(null);
     setWorkspaceTab('general');
     setDeleteTemplateOpen(false);
+    setDeleteTemplateTargetId(null);
+    setDeleteTemplateNameInput('');
   };
 
   const handleCopyId = (id) => {
@@ -767,7 +780,7 @@ export default function App() {
                           return (
                             <button
                               key={item.id}
-                              onClick={() => { item.danger ? setDeleteTemplateOpen(true) : setWorkspaceTab(item.id); closeSidebarOnMobile(); }}
+                              onClick={() => { item.danger ? openDeleteTemplateConfirmation(selectedTemplate.id) : setWorkspaceTab(item.id); closeSidebarOnMobile(); }}
                               disabled={Boolean(item.danger && automationRuns[selectedTemplate.id])}
                               title={item.danger && automationRuns[selectedTemplate.id] ? 'Wait for the scheduled run to finish before deleting' : undefined}
                               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${item.danger ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40' :
@@ -1171,11 +1184,13 @@ export default function App() {
         </div>
       )}
 
-      {deleteTemplateOpen && selectedTemplate && (
+      {deleteTemplateOpen && deleteTemplateTarget && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="delete-template-title">
           <section className="w-full max-w-md space-y-4 rounded-2xl border border-rose-400/20 bg-[#262626] p-6 shadow-2xl">
-            <div><h2 id="delete-template-title" className="text-lg font-bold text-rose-200">Delete {selectedTemplate.title}?</h2><p className="mt-2 text-sm leading-relaxed text-white/60">This permanently removes the template, its schedule and activity history, and its saved campaign images and videos from this browser. This cannot be undone.</p></div>
-            <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button type="button" onClick={() => setDeleteTemplateOpen(false)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button type="button" onClick={deleteSelectedTemplate} disabled={Boolean(automationRuns[selectedTemplate.id])} className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button></div>
+            <div><h2 id="delete-template-title" className="text-lg font-bold text-rose-200">Delete {deleteTemplateTarget.title}?</h2><p className="mt-2 text-sm leading-relaxed text-white/60">This permanently removes the template, its schedule and activity history, and its saved campaign images and videos from this browser. This cannot be undone.</p></div>
+            <label className="block text-xs text-white/65">Type <span className="font-semibold text-white">{deleteTemplateTarget.title}</span> exactly to confirm<input autoFocus value={deleteTemplateNameInput} onChange={(event) => setDeleteTemplateNameInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && deleteTemplateNameInput === deleteTemplateTarget.title && !automationRuns[deleteTemplateTarget.id]) deleteSelectedTemplate(); }} className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-3 text-sm text-white outline-none focus:border-rose-400/60" /></label>
+            {automationRuns[deleteTemplateTarget.id] && <p role="status" className="text-xs text-amber-200">Wait for this template’s active automation run to finish before deleting it.</p>}
+            <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button type="button" onClick={() => { setDeleteTemplateOpen(false); setDeleteTemplateTargetId(null); setDeleteTemplateNameInput(''); }} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button type="button" onClick={deleteSelectedTemplate} disabled={deleteTemplateNameInput !== deleteTemplateTarget.title || Boolean(automationRuns[deleteTemplateTarget.id])} className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button></div>
           </section>
         </div>
       )}
@@ -1187,6 +1202,8 @@ export default function App() {
             <p className="px-2.5 pb-1.5 pt-1 text-[9px] font-bold uppercase tracking-[0.15em] text-white/35">Copy template</p>
             <button type="button" role="menuitem" disabled={copyingTemplate} onClick={() => createTemplateCopy(templateContextMenu.templateId)} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.06] disabled:opacity-50"><Copy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#10B981]" /><span><span className="block text-xs font-semibold text-white/85">Duplicate with all data</span><span className="mt-0.5 block text-[9px] leading-relaxed text-white/40">Copy its content, settings, style, and saved media.</span></span></button>
             <button type="button" role="menuitem" disabled={copyingTemplate} onClick={() => createTemplateCopy(templateContextMenu.templateId, true)} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.06] disabled:opacity-50"><Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" /><span><span className="block text-xs font-semibold text-white/85">Copy style only</span><span className="mt-0.5 block text-[9px] leading-relaxed text-white/40">Keep brand style and images; start with a blank campaign.</span></span></button>
+            <div className="my-1 border-t border-white/[0.08]" />
+            <button type="button" role="menuitem" disabled={copyingTemplate || Boolean(automationRuns[templateContextMenu.templateId])} onClick={() => openDeleteTemplateConfirmation(templateContextMenu.templateId)} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-rose-400/10 disabled:opacity-50"><Trash2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" /><span><span className="block text-xs font-semibold text-rose-200">Delete this template</span><span className="mt-0.5 block text-[9px] leading-relaxed text-white/40">Requires typing the template name to confirm.</span></span></button>
             {copyingTemplate && <p role="status" className="px-2.5 py-2 text-[10px] text-emerald-200">Copying template and media…</p>}
             {templateCopyError && <p role="alert" className="px-2.5 py-2 text-[10px] text-rose-200">{templateCopyError}</p>}
           </div>
