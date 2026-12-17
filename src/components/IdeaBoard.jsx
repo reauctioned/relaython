@@ -26,15 +26,53 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
     setPrompt('');
     setError('');
     setBusy(true);
-    const history = messages.slice(-8);
     const modeMessages = (template.ideaBoard?.generationMode || 'video') === generationMode ? messages : [];
-    const modeHistory = modeMessages.slice(-8);
+    const modeHistory = modeMessages.slice(-4).map((item) => ({
+      role: item.role === 'assistant' ? 'assistant' : 'user',
+      content: String(item.content || '').slice(0, 1600),
+    }));
     onUpdate({ ideaBoard: { ...template.ideaBoard, generationMode, messages: [...modeMessages, { role: 'user', content: brief }] } });
     try {
+      // Saved templates can include large activity logs, generated media metadata,
+      // and uploaded brand assets. Send only the campaign context the scriptwriter uses.
+      const style = template.styleVault || {};
+      const compactTemplate = {
+        title: String(template.title || '').slice(0, 120),
+        description: String(template.description || '').slice(0, 600),
+        tone: String(template.tone || '').slice(0, 240),
+        tags: String(template.tags || '').slice(0, 300),
+        trendKeywords: (template.trendKeywords || []).slice(0, 20).map((item) => String(item).slice(0, 80)),
+        trendAngles: Object.fromEntries(Object.entries(template.trendAngles || {}).slice(0, 20).map(([key, value]) => [String(key).slice(0, 80), String(value).slice(0, 300)])),
+        styleVault: {
+          voice: String(style.voice || '').slice(0, 500),
+          visualStyle: String(style.visualStyle || '').slice(0, 600),
+          preferredPhrases: String(style.preferredPhrases || '').slice(0, 400),
+          avoidList: String(style.avoidList || '').slice(0, 400),
+          colorCues: String(style.colorCues || '').slice(0, 240),
+        },
+      };
+      const compactInspirations = (template.inspirationReferences || []).slice(0, 12).map((reference) => ({
+        id: String(reference.id || '').slice(0, 100),
+        label: String(reference.label || '').slice(0, 100),
+        url: String(reference.url || '').slice(0, 300),
+        included: reference.included !== false,
+        priority: String(reference.priority || '').slice(0, 20),
+        influence: Number(reference.influence ?? 50),
+        elements: (reference.elements || []).slice(0, 8).map((item) => String(item).slice(0, 50)),
+        notes: String(reference.notes || '').slice(0, 400),
+      }));
+      const requestBody = JSON.stringify({
+        prompt: brief,
+        template: compactTemplate,
+        inspirationReferences: compactInspirations,
+        history: modeHistory,
+        maxOutputTokens,
+        generationMode,
+      });
       const response = await fetch('/api/idea-board', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: brief, template, inspirationReferences: template.inspirationReferences || [], history: modeHistory, maxOutputTokens, generationMode }),
+        body: requestBody,
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Script generation failed.');

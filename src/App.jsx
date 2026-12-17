@@ -555,6 +555,18 @@ export default function App() {
     const tags = (tpl.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean);
     const visibleTags = tags.slice(0, viewSize === 'small' ? 2 : tags.length);
     const modeLabel = ({ manual: 'Manual', hybrid: 'Hybrid', ai: 'AI' })[tpl.automationMode] || 'Manual';
+    const scheduleEnabled = Boolean(tpl.automationSchedule?.enabled);
+    const nextRunTimestamp = new Date(tpl.automationSchedule?.nextRunAt || '').getTime();
+    const nextRunLabel = Number.isFinite(nextRunTimestamp) ? new Date(nextRunTimestamp).toLocaleString() : '';
+    const scheduleComplete = !scheduleEnabled && Boolean(tpl.automationSchedule?.completedAt || tpl.automationSchedule?.status === 'completed');
+    const pendingApproval = tpl.automationMode === 'hybrid' && tpl.pendingScheduledPost?.status === 'awaiting-approval';
+    const scheduleBadge = pendingApproval
+        ? { label: 'Pending approval', className: 'bg-amber-400 text-[#1F1F1F]', title: 'Hybrid content is waiting for your approval.' }
+        : scheduleComplete
+          ? { label: 'Schedule complete', className: 'bg-[#224b55] text-white', title: 'This schedule completed automatically.' }
+          : scheduleEnabled
+          ? { label: 'Schedule active', className: 'bg-emerald-700 text-white', title: `Schedule active${nextRunLabel ? ` · next run ${nextRunLabel}` : ' · next run time unavailable'}. Local runs require Relaython and its development server to stay open.` }
+          : null;
     return <div
       key={tpl.id}
       role="button"
@@ -565,8 +577,9 @@ export default function App() {
         if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') showTemplateContextMenu({ preventDefault: event.preventDefault.bind(event), clientX: event.currentTarget.getBoundingClientRect().left, clientY: event.currentTarget.getBoundingClientRect().bottom }, tpl.id);
         else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedTemplateId(tpl.id); setWorkspaceTab('general'); }
       }}
-      className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center gap-1.5 shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${templateCardSize}`}
+      className={`relative rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center gap-1.5 shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${templateCardSize}`}
     >
+      {scheduleBadge && <span title={scheduleBadge.title} className={`absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-lg border border-white/70 px-2.5 py-1.5 text-[9px] font-bold leading-none shadow-md ${scheduleBadge.className}`}><Clock3 className="h-3 w-3 shrink-0" />{scheduleBadge.label}</span>}
       <div className={`relative shrink-0 rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${viewSize === 'small' ? 'aspect-square w-full text-sm' : 'aspect-square w-40 max-w-full text-base'}`}>
         {tpl.coverImage && <img src={tpl.coverImage} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: `${tpl.coverPosition?.x ?? 50}% ${tpl.coverPosition?.y ?? 50}%`, transform: `scale(${tpl.coverZoom || 1})` }} />}
         {!tpl.coverImage && tpl.code}
@@ -577,7 +590,7 @@ export default function App() {
       <div className="flex w-full flex-wrap justify-center gap-1">{visibleTags.map((tag) => <span key={tag} className="max-w-full truncate rounded-full border border-black/10 bg-black/[0.03] px-1.5 py-0.5 text-[9px] text-[#101719]/70">{tag}</span>)}{!tags.length && <span className="text-[9px] text-[#101719]/40">No tags</span>}</div>
       <span className="inline-flex items-center gap-1 rounded-full border border-[#224b55]/20 bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{modeLabel} mode</span>
       {viewSize === 'large' && tpl.description && <p className="line-clamp-2 w-full text-center text-[10px] leading-relaxed text-[#101719]/55">{tpl.description}</p>}
-      {viewSize === 'large' && tpl.automationSchedule?.enabled && <span className="text-[9px] font-medium text-[#224b55]/75">{Number(tpl.automationSchedule.postsPerWeek) || 1} posts / week</span>}
+      {viewSize === 'large' && scheduleEnabled && <span className="max-w-full truncate text-[9px] font-medium text-[#101719]/50">{nextRunLabel ? `Next run · ${nextRunLabel}` : 'Next run time unavailable'}</span>}
     </div>;
   };
 
@@ -808,7 +821,7 @@ export default function App() {
                 <div className="divide-y divide-white/10 rounded-xl border border-white/10">
                   {homeTemplatesWithSchedules.map((template) => (
                     <button key={template.id} onClick={() => { setActiveNav('templates'); setSelectedTemplateId(template.id); setWorkspaceTab('general'); }} className="flex w-full items-center justify-between gap-4 p-4 text-left hover:bg-white/[0.04]">
-                      <span className="min-w-0"><span className="block truncate text-sm font-medium">{template.title}</span><span className="text-xs text-white/50">{template.code} · {template.tone}</span>{template.automationSchedule?.enabled && <span title="This schedule runs while Relaython and its development server are open" className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/[0.06] px-2 py-1 text-[9px] font-semibold text-emerald-200"><Clock3 className="h-3 w-3" />Schedule on · {template.automationMode === 'ai' ? 'AI' : template.automationMode === 'hybrid' ? 'Hybrid' : 'Manual'} · {Number(template.automationSchedule.postsPerWeek) || 1}/week</span>}</span>
+                      <span className="min-w-0"><span className="block truncate text-sm font-medium">{template.title}</span><span className="text-xs text-white/50">{template.code} · {template.tone}</span>{template.automationSchedule?.enabled && <span title="Schedule is enabled; local runs require Relaython and its development server to stay open" className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/[0.06] px-2 py-1 text-[9px] font-semibold text-emerald-200"><Clock3 className="h-3 w-3" />Schedule enabled · {template.automationMode === 'ai' ? 'AI' : template.automationMode === 'hybrid' ? 'Hybrid' : 'Manual'} · {Number(template.automationSchedule.postsPerWeek) || 1}/week</span>}</span>
                       <span className="text-xs text-[#10B981]">Open →</span>
                     </button>
                   ))}
