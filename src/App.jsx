@@ -58,12 +58,31 @@ const TONES = [
 
 const TEMPLATE_STORAGE_KEY = 'technergy.templates.v1';
 const TEAM_STORAGE_KEY = 'technergy.team.v1';
+const TEMPLATE_GROUPS_STORAGE_KEY = 'technergy.template-groups.v1';
 const ACCESS_LEVELS = ['Viewer', 'Editor', 'Manager'];
+const GROUP_COLORS = [
+  { id: 'emerald', label: 'Emerald', value: '#10B981' },
+  { id: 'cyan', label: 'Cyan', value: '#38BDF8' },
+  { id: 'violet', label: 'Violet', value: '#A78BFA' },
+  { id: 'rose', label: 'Rose', value: '#FB7185' },
+  { id: 'amber', label: 'Amber', value: '#FBBF24' },
+  { id: 'blue', label: 'Blue', value: '#60A5FA' },
+];
 
 function loadTeam() {
   try {
     const stored = window.localStorage.getItem(TEAM_STORAGE_KEY);
     return stored ? JSON.parse(stored) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadTemplateGroups() {
+  try {
+    const stored = window.localStorage.getItem(TEMPLATE_GROUPS_STORAGE_KEY);
+    const groups = stored ? JSON.parse(stored) : [];
+    return Array.isArray(groups) ? groups.filter((group) => group && typeof group.name === 'string' && Array.isArray(group.templateIds)) : [];
   } catch {
     return [];
   }
@@ -101,6 +120,12 @@ export default function App() {
   const [sortBy, setSortBy] = useState('date');
 
   const [templates, setTemplates] = useState(loadTemplates);
+  const [templateGroups, setTemplateGroups] = useState(loadTemplateGroups);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [editingGroupId, setEditingGroupId] = useState(null);
+  const [groupName, setGroupName] = useState('');
+  const [groupColor, setGroupColor] = useState(GROUP_COLORS[0].id);
+  const [groupTemplateIds, setGroupTemplateIds] = useState([]);
   const [automationRuns, setAutomationRuns] = useState({});
   const automationTemplatesRef = useRef(templates);
   const automationLocksRef = useRef(new Set());
@@ -122,6 +147,11 @@ export default function App() {
       console.error('Unable to save campaign templates locally.', error);
     }
   }, [templates]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem(TEMPLATE_GROUPS_STORAGE_KEY, JSON.stringify(templateGroups)); }
+    catch (error) { console.error('Unable to save template groups locally.', error); }
+  }, [templateGroups]);
 
   useEffect(() => {
     let stopped = false;
@@ -286,11 +316,38 @@ export default function App() {
     );
   };
 
+  const openGroupEditor = (group = null) => {
+    setEditingGroupId(group?.id || null);
+    setGroupName(group?.name || '');
+    setGroupColor(group?.color || GROUP_COLORS[0].id);
+    setGroupTemplateIds(group?.templateIds || []);
+    setGroupModalOpen(true);
+  };
+
+  const saveTemplateGroup = (event) => {
+    event.preventDefault();
+    const name = groupName.trim();
+    if (!name || !groupTemplateIds.length) return;
+    const id = editingGroupId || `group-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const nextGroup = { id, name, color: groupColor, templateIds: groupTemplateIds };
+    setTemplateGroups((groups) => [
+      ...groups.filter((group) => group.id !== id).map((group) => ({ ...group, templateIds: group.templateIds.filter((templateId) => !groupTemplateIds.includes(templateId)) })).filter((group) => group.templateIds.length),
+      nextGroup,
+    ]);
+    setGroupModalOpen(false);
+  };
+
+  const deleteTemplateGroup = (groupId) => {
+    setTemplateGroups((groups) => groups.filter((group) => group.id !== groupId));
+    setGroupModalOpen(false);
+  };
+
   const deleteSelectedTemplate = async () => {
     if (!selectedTemplate || automationRuns[selectedTemplate.id]) return;
     const templateId = selectedTemplate.id;
     try { await deleteTemplateMediaAssets(templateId); } catch (error) { console.warn('Could not remove all cached campaign media for the deleted template.', error); }
     setTemplates((prev) => prev.filter((template) => template.id !== templateId));
+    setTemplateGroups((groups) => groups.map((group) => ({ ...group, templateIds: group.templateIds.filter((id) => id !== templateId) })));
     setTeam((members) => members.map((member) => ({ ...member, templateIds: (member.templateIds || []).filter((id) => id !== templateId) })));
     automationLocksRef.current.delete(templateId);
     setAutomationRuns((current) => { const next = { ...current }; delete next[templateId]; return next; });
@@ -363,9 +420,44 @@ export default function App() {
 
   const sortedTemplates = [...templates].sort((a, b) => {
     if (sortBy === 'name') return a.title.localeCompare(b.title);
+    if (sortBy === 'group') {
+      const groupName = (template) => templateGroups.find((group) => group.templateIds.includes(template.id))?.name || '';
+      const aGroup = groupName(a);
+      const bGroup = groupName(b);
+      if (!aGroup && bGroup) return 1;
+      if (aGroup && !bGroup) return -1;
+      return aGroup.localeCompare(bGroup) || a.title.localeCompare(b.title);
+    }
     return a.createdAt - b.createdAt;
   });
+  const templateGroupsForView = templateGroups.map((group) => ({ ...group, templateIds: group.templateIds.filter((id) => templates.some((template) => template.id === id)) })).filter((group) => group.templateIds.length);
+  const orderedTemplateGroups = sortBy === 'group' ? [...templateGroupsForView].sort((a, b) => a.name.localeCompare(b.name)) : templateGroupsForView;
+  const groupedTemplateIds = new Set(templateGroupsForView.flatMap((group) => group.templateIds));
+  const ungroupedTemplates = templates.filter((template) => !groupedTemplateIds.has(template.id));
   const templateCardSize = viewSize === 'small' ? 'w-40 h-64' : 'w-56 h-88';
+
+  const renderTemplateCard = (tpl) => {
+    const tags = (tpl.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean);
+    const visibleTags = tags.slice(0, viewSize === 'small' ? 2 : tags.length);
+    const modeLabel = ({ manual: 'Manual', hybrid: 'Hybrid', ai: 'AI' })[tpl.automationMode] || 'Manual';
+    return <div
+      key={tpl.id}
+      onClick={() => { setSelectedTemplateId(tpl.id); setWorkspaceTab('general'); }}
+      className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center gap-1.5 shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${templateCardSize}`}
+    >
+      <div className={`relative shrink-0 rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${viewSize === 'small' ? 'aspect-square w-full text-sm' : 'aspect-square w-40 max-w-full text-base'}`}>
+        {tpl.coverImage && <img src={tpl.coverImage} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: `${tpl.coverPosition?.x ?? 50}% ${tpl.coverPosition?.y ?? 50}%`, transform: `scale(${tpl.coverZoom || 1})` }} />}
+        {!tpl.coverImage && tpl.code}
+        {tpl.coverImage && <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 pb-2 pt-6 text-left text-[10px] font-semibold text-white">{tpl.code}</span>}
+      </div>
+      <span className="w-full truncate text-center text-xs font-semibold text-[#101719]">{tpl.title}</span>
+      {viewSize === 'large' && tpl.tone && <span className="max-w-full truncate rounded-full bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{tpl.tone}</span>}
+      <div className="flex w-full flex-wrap justify-center gap-1">{visibleTags.map((tag) => <span key={tag} className="max-w-full truncate rounded-full border border-black/10 bg-black/[0.03] px-1.5 py-0.5 text-[9px] text-[#101719]/70">{tag}</span>)}{!tags.length && <span className="text-[9px] text-[#101719]/40">No tags</span>}</div>
+      <span className="inline-flex items-center gap-1 rounded-full border border-[#224b55]/20 bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{modeLabel} mode</span>
+      {viewSize === 'large' && tpl.description && <p className="line-clamp-2 w-full text-center text-[10px] leading-relaxed text-[#101719]/55">{tpl.description}</p>}
+      {viewSize === 'large' && tpl.automationSchedule?.enabled && <span className="text-[9px] font-medium text-[#224b55]/75">{Number(tpl.automationSchedule.postsPerWeek) || 1} posts / week</span>}
+    </div>;
+  };
 
   return (
     <div className="min-h-screen bg-[#1F1F1F] text-[#FCFDFB] flex flex-col">
@@ -585,7 +677,7 @@ export default function App() {
               <h2 className="text-sm font-semibold">Recently saved</h2>
               {templates.length ? (
                 <div className="divide-y divide-white/10 rounded-xl border border-white/10">
-                {[...templates].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((template) => (
+                  {[...templates].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((template) => (
                     <button key={template.id} onClick={() => { setActiveNav('templates'); setSelectedTemplateId(template.id); setWorkspaceTab('general'); }} className="flex w-full items-center justify-between gap-4 p-4 text-left hover:bg-white/[0.04]">
                       <span className="min-w-0"><span className="block truncate text-sm font-medium">{template.title}</span><span className="text-xs text-white/50">{template.code} · {template.tone}</span></span>
                       <span className="text-xs text-[#10B981]">Open →</span>
@@ -627,12 +719,10 @@ export default function App() {
                 </p>
               </div>
 
-              <button
-                onClick={handleOpenCreate}
-                className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#2d626e] text-[#101719] text-xs font-bold transition-colors shadow-sm"
-              >
-                New Template
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => openGroupEditor()} disabled={!templates.length} className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-white/75 transition hover:border-[#10B981]/40 hover:bg-[#10B981]/[0.06] disabled:cursor-not-allowed disabled:opacity-40"><Layers className="h-3.5 w-3.5" />Group templates</button>
+                <button onClick={handleOpenCreate} className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#2d626e] text-[#101719] text-xs font-bold transition-colors shadow-sm">New Template</button>
+              </div>
             </div>
 
             {/* Sort & View Toggle Bar */}
@@ -647,6 +737,7 @@ export default function App() {
                   >
                     <option value="date">Date Created</option>
                     <option value="name">Name</option>
+                    <option value="group">Group</option>
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 text-white/60 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
@@ -678,58 +769,25 @@ export default function App() {
               </div>
             </div>
 
-            {/* My Templates Grid */}
-            <div className="space-y-3 pt-2">
-              <h2 className="text-xs font-semibold text-white/80">My Templates</h2>
-
-              <div className="flex flex-wrap gap-4">
-                {sortedTemplates.map((tpl) => {
-                  const tags = (tpl.tags || '').split(',').map((tag) => tag.trim()).filter(Boolean);
-                  const visibleTags = tags.slice(0, viewSize === 'small' ? 2 : tags.length);
-                  const modeLabel = ({ manual: 'Manual', hybrid: 'Hybrid', ai: 'AI' })[tpl.automationMode] || 'Manual';
-                  return <div
-                    key={tpl.id}
-                    onClick={() => {
-                      setSelectedTemplateId(tpl.id);
-                      setWorkspaceTab('general');
-                    }}
-                    className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center gap-1.5 shadow-lg border border-black/5 transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${templateCardSize}`}
-                  >
-                    <div
-                      className={`relative shrink-0 rounded-lg bg-[#101719]/5 flex items-center justify-center overflow-hidden font-bold text-[#101719] ${viewSize === 'small' ? 'aspect-square w-full text-sm' : 'aspect-square w-40 max-w-full text-base'}`}
-                    >
-                      {tpl.coverImage && <img src={tpl.coverImage} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: `${tpl.coverPosition?.x ?? 50}% ${tpl.coverPosition?.y ?? 50}%`, transform: `scale(${tpl.coverZoom || 1})` }} />}
-                      {!tpl.coverImage && tpl.code}
-                      {tpl.coverImage && <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 pb-2 pt-6 text-left text-[10px] font-semibold text-white">{tpl.code}</span>}
-                    </div>
-                    <span className="w-full truncate text-center text-xs font-semibold text-[#101719]">
-                      {tpl.title}
-                    </span>
-                    {viewSize === 'large' && tpl.tone && <span className="max-w-full truncate rounded-full bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{tpl.tone}</span>}
-                    <div className="flex w-full flex-wrap justify-center gap-1">
-                      {visibleTags.map((tag) => <span key={tag} className="max-w-full truncate rounded-full border border-black/10 bg-black/[0.03] px-1.5 py-0.5 text-[9px] text-[#101719]/70">{tag}</span>)}
-                      {!tags.length && <span className="text-[9px] text-[#101719]/40">No tags</span>}
-                    </div>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#224b55]/20 bg-[#224b55]/10 px-2 py-1 text-[9px] font-semibold text-[#224b55]">{modeLabel} mode</span>
-                    {viewSize === 'large' && tpl.description && <p className="line-clamp-2 w-full text-center text-[10px] leading-relaxed text-[#101719]/55">{tpl.description}</p>}
-                    {viewSize === 'large' && tpl.automationSchedule?.enabled && <span className="text-[9px] font-medium text-[#224b55]/75">{Number(tpl.automationSchedule.postsPerWeek) || 1} posts / week</span>}
-                  </div>;
+            <div className="space-y-6 pt-2">
+              {orderedTemplateGroups.length > 0 && <div className="flex flex-wrap items-start gap-4">
+                {orderedTemplateGroups.map((group) => {
+                  const color = GROUP_COLORS.find((option) => option.id === group.color) || GROUP_COLORS[0];
+                  const members = sortedTemplates.filter((template) => group.templateIds.includes(template.id));
+                  return <fieldset key={group.id} className="w-fit max-w-full rounded-2xl border p-3 sm:p-4" style={{ borderColor: `${color.value}55`, backgroundColor: `${color.value}0D` }}>
+                    <legend className="ml-2 px-2"><span className="inline-flex max-w-full items-center gap-2 rounded-md border px-2.5 py-1" style={{ borderColor: `${color.value}55`, backgroundColor: `${color.value}20`, color: color.value }}><span className="max-w-48 truncate text-xs font-semibold">{group.name}</span><button type="button" onClick={() => openGroupEditor(group)} aria-label={`Edit ${group.name}`} className="rounded p-1 opacity-60 transition hover:bg-black/10 hover:opacity-100"><Pencil className="h-3 w-3" /></button></span></legend>
+                    <div className="flex max-w-full flex-wrap gap-4">{members.map(renderTemplateCard)}</div>
+                  </fieldset>;
                 })}
+              </div>}
 
-                {/* + Add Template Card */}
-                <div
-                  onClick={handleOpenCreate}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') handleOpenCreate();
-                  }}
-                  className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#10B981] cursor-pointer select-none ${templateCardSize}`}
-                >
-                  <Plus className="w-6 h-6 text-[#101719]" />
-                  <span className="text-xs font-semibold text-[#101719]">Add Template</span>
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-3"><h2 className="text-xs font-semibold text-white/80">{templateGroupsForView.length ? 'Ungrouped templates' : 'My Templates'}</h2>{templateGroupsForView.length > 0 && <span className="text-[10px] text-white/35">{ungroupedTemplates.length} ungrouped</span>}</div>
+                <div className="flex flex-wrap gap-4">
+                  {ungroupedTemplates.map(renderTemplateCard)}
+                  <div onClick={handleOpenCreate} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') handleOpenCreate(); }} className={`rounded-xl bg-[#FCFDFB] text-[#101719] p-3 flex flex-col items-center justify-center gap-2 shadow-lg border-2 border-dashed border-[#101719]/20 transition-all duration-150 hover:-translate-y-0.5 hover:border-[#10B981] cursor-pointer select-none ${templateCardSize}`}><Plus className="w-6 h-6 text-[#101719]" /><span className="text-xs font-semibold text-[#101719]">Add Template</span></div>
                 </div>
-              </div>
+              </section>
             </div>
           </main>
           )
@@ -971,6 +1029,20 @@ export default function App() {
             <div><h2 id="delete-template-title" className="text-lg font-bold text-rose-200">Delete {selectedTemplate.title}?</h2><p className="mt-2 text-sm leading-relaxed text-white/60">This permanently removes the template, its schedule and activity history, and its saved campaign images and videos from this browser. This cannot be undone.</p></div>
             <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button type="button" onClick={() => setDeleteTemplateOpen(false)} className="rounded-lg px-4 py-2 text-xs font-semibold text-white/70 hover:bg-white/5">Cancel</button><button type="button" onClick={deleteSelectedTemplate} disabled={Boolean(automationRuns[selectedTemplate.id])} className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" />Delete template</button></div>
           </section>
+        </div>
+      )}
+
+      {groupModalOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="template-group-title">
+          <form onSubmit={saveTemplateGroup} className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-[#222626] shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] px-5 py-4 sm:px-6"><div><p className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#10B981]">Organize your workspace</p><h2 id="template-group-title" className="mt-1 text-lg font-bold">{editingGroupId ? 'Edit template group' : 'Create a template group'}</h2><p className="mt-1 text-[10px] text-white/45">Choose a name, accent color, and the templates that belong together.</p></div><button type="button" onClick={() => setGroupModalOpen(false)} aria-label="Close group editor" className="rounded-lg p-2 text-white/45 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button></div>
+            <div className="max-h-[65vh] space-y-5 overflow-y-auto p-5 sm:p-6">
+              <label className="block text-xs font-medium text-white/65">Group name<input autoFocus required maxLength={60} value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Product launches" className="mt-2 h-11 w-full rounded-xl border border-white/10 bg-[#191d1d] px-3 text-sm text-white outline-none transition placeholder:text-white/25 focus:border-[#10B981]/60" /></label>
+              <fieldset><legend className="text-xs font-medium text-white/65">Choose a color</legend><div className="mt-2 flex flex-wrap gap-2">{GROUP_COLORS.map((color) => <button key={color.id} type="button" onClick={() => setGroupColor(color.id)} aria-label={`${color.label} group color`} aria-pressed={groupColor === color.id} className={`flex items-center gap-2 rounded-full border px-3 py-2 text-[10px] transition ${groupColor === color.id ? 'border-white/30 bg-white/[0.07] text-white' : 'border-white/10 text-white/50 hover:border-white/20'}`}><span className="h-3 w-3 rounded-full" style={{ backgroundColor: color.value, boxShadow: groupColor === color.id ? `0 0 12px ${color.value}90` : 'none' }} />{color.label}</button>)}</div></fieldset>
+              <fieldset><legend className="text-xs font-medium text-white/65">Select templates <span className="font-normal text-white/35">· {groupTemplateIds.length} selected</span></legend><p className="mt-1 text-[10px] text-white/35">A template belongs to one group. Selected templates move out of their current group.</p><div className="mt-3 grid gap-2 sm:grid-cols-2">{templates.map((template) => { const checked = groupTemplateIds.includes(template.id); return <label key={template.id} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${checked ? 'border-[#10B981]/35 bg-[#10B981]/[0.05]' : 'border-white/[0.07] bg-[#191d1d] hover:border-white/15'}`}><input type="checkbox" checked={checked} onChange={(event) => setGroupTemplateIds((ids) => event.target.checked ? [...ids, template.id] : ids.filter((id) => id !== template.id))} className="h-4 w-4 shrink-0 accent-[#10B981]" /><span className="min-w-0"><span className="block truncate text-xs font-medium text-white/80">{template.title}</span><span className="mt-0.5 block text-[9px] text-white/35">{template.code}</span></span></label>; })}</div></fieldset>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t border-white/[0.07] bg-black/10 px-5 py-4 sm:px-6"><div>{editingGroupId && <button type="button" onClick={() => deleteTemplateGroup(editingGroupId)} className="rounded-lg px-3 py-2 text-[10px] font-semibold text-rose-200/70 transition hover:bg-rose-400/10 hover:text-rose-100">Delete group</button>}</div><div className="flex gap-2"><button type="button" onClick={() => setGroupModalOpen(false)} className="rounded-lg px-3 py-2 text-xs font-medium text-white/50 hover:bg-white/5 hover:text-white">Cancel</button><button type="submit" disabled={!groupName.trim() || !groupTemplateIds.length} className="rounded-lg bg-[#10B981] px-4 py-2 text-xs font-bold text-[#101719] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40">{editingGroupId ? 'Save group' : 'Create group'}</button></div></div>
+          </form>
         </div>
       )}
 
