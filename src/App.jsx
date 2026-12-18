@@ -954,7 +954,7 @@ export default function App() {
           )
         ) : (
           /* Template Workspace View (Image 2 style) */
-          <main className="flex-1 px-6 sm:px-10 py-8 max-w-5xl space-y-6">
+          <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8 max-w-6xl space-y-6">
             {workspaceTab === 'general' && (
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row gap-8 items-start">
