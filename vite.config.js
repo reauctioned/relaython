@@ -5,6 +5,10 @@ import { lookup } from 'node:dns/promises'
 import net from 'node:net'
 import { localVideoRendererApi } from './scripts/localVideoRenderer.js'
 
+const TEXT_MODEL_IDS = new Set(['gemini-3.5-flash-lite', 'gemini-4-hydrogen'])
+const DEFAULT_TEXT_MODEL = 'gemini-3.5-flash-lite'
+const resolveTextModel = (value) => TEXT_MODEL_IDS.has(value) ? value : DEFAULT_TEXT_MODEL
+
 function isPublicAddress(address) {
   if (net.isIPv4(address)) {
     const [a, b] = address.split('.').map(Number)
@@ -137,7 +141,7 @@ function ideaBoardApi(apiKey) {
             rawBody += chunk
             if (rawBody.length > 30_000) throw new Error('Request is too large.')
           }
-          const { prompt, template, inspirationReferences: providedInspirationReferences, history = [], maxOutputTokens = 900, generationMode = 'video' } = JSON.parse(rawBody || '{}')
+          const { prompt, template, inspirationReferences: providedInspirationReferences, history = [], maxOutputTokens = 900, generationMode = 'video', model: requestedModel } = JSON.parse(rawBody || '{}')
           if (!prompt?.trim()) {
             response.statusCode = 400
             throw new Error('Add a short campaign idea before generating a script.')
@@ -167,6 +171,7 @@ function ideaBoardApi(apiKey) {
               return `#${index + 1} ${String(reference.label || 'Creative reference').slice(0, 100)} (${priority} priority, ${influence}% influence); elements: ${elements.length ? elements.join(', ') : 'none selected'}; notes: ${String(reference.notes || 'None').slice(0, 600)}; link: ${reference.url.slice(0, 500)}`
             }) : []
           const imageMode = generationMode === 'image'
+          const selectedModel = resolveTextModel(requestedModel)
           const durationMatch = String(prompt).match(/\b(\d{1,2})\s*(?:seconds?|secs?|s)\b/i)
           const asksForShortScript = /\b(?:small|brief|concise|quick)\s+(?:video\s+)?script\b|\bshort\s+(?:video\s+)?script\b|\b(?:keep|make|write)\s+it\s+(?:short|brief|concise)\b/i.test(prompt)
           const requestedDuration = durationMatch ? Math.max(3, Math.min(20, Number(durationMatch[1]))) : asksForShortScript ? 8 : 18
@@ -196,7 +201,7 @@ function ideaBoardApi(apiKey) {
             ...history.slice(-8).map((item) => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })),
             { role: 'user', parts: [{ text: prompt.trim() }] },
           ]
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+          const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig: { temperature: 0.8, maxOutputTokens: Math.max(256, Math.min(2300, Number(maxOutputTokens) || (imageMode ? 900 : 1800))) } }),
@@ -210,7 +215,7 @@ function ideaBoardApi(apiKey) {
           if (!text) throw new Error(`The model returned an empty ${imageMode ? 'image brief' : 'script'}. Try refining the brief.`)
           response.statusCode = 200
           response.setHeader('Content-Type', 'application/json')
-          response.end(JSON.stringify({ text, usage: payload.usageMetadata || null, model: 'gemini-3.5-flash-lite', generationMode: imageMode ? 'image' : 'video' }))
+          response.end(JSON.stringify({ text, usage: payload.usageMetadata || null, model: selectedModel, generationMode: imageMode ? 'image' : 'video' }))
         } catch (error) {
           if (!response.headersSent) response.setHeader('Content-Type', 'application/json')
           if (response.statusCode < 400) response.statusCode = 500
@@ -232,11 +237,12 @@ function inspirationSuggestionApi(apiKey, apifyToken) {
         try {
           let rawBody = ''
           for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 5_000) throw new Error('Suggestion request is too large.') }
-          const { url: rawUrl, template = {} } = JSON.parse(rawBody || '{}')
+          const { url: rawUrl, template = {}, model: requestedModel } = JSON.parse(rawBody || '{}')
           let referenceUrl
           try { referenceUrl = new URL(String(rawUrl || '')) } catch { response.statusCode = 400; throw new Error('Enter a valid reference link.') }
           if (!['http:', 'https:'].includes(referenceUrl.protocol)) { response.statusCode = 400; throw new Error('Only public http and https links can be used.') }
           const domain = referenceUrl.hostname.replace(/^www\./, '')
+          const selectedModel = resolveTextModel(requestedModel)
           const facebookHost = referenceUrl.hostname.toLowerCase().replace(/^(www|m)\./, '')
           const facebookUrl = (facebookHost === 'facebook.com' || facebookHost === 'fb.com' || facebookHost.endsWith('.facebook.com')) && referenceUrl.pathname !== '/' ? `${referenceUrl.origin}${referenceUrl.pathname.replace(/\/$/, '')}` : null
           if (!facebookUrl) { response.statusCode = 400; throw new Error('Inspiration analysis currently supports public Facebook Page links. Add a Facebook Page URL, such as https://www.facebook.com/brand/.') }
@@ -269,7 +275,7 @@ function inspirationSuggestionApi(apiKey, apifyToken) {
           }
           const postEvidence = evidence.map(({ raw, ...post }) => post)
           const prompt = `Analyze ONLY the actual scraped public Facebook posts and attached post images supplied below. Do not rely on general knowledge about this brand or infer details that are absent from the evidence. Identify repeated creative patterns (visual storytelling, composition, tone, pacing, typography, palette, and content format). Recommend 1-3 actionable, original cues another campaign could adapt without copying characters, wording, logos, or exact post concepts. Base palette colors only on attached images; if no images are attached, return an empty palette. Return JSON: {"name":"page/account name from scraped evidence or URL","notes":"specific patterns observed and how to adapt them originally","elements":["one to four IDs from visual-style, colors, composition, typography, tone, pacing, storytelling, concept"],"palette":[{"name":"observed color","hex":"#RRGGBB"}]}. URL: ${facebookUrl}. Actual scraped posts (${evidence.length}): ${JSON.stringify(postEvidence)}. Attached post images: ${imageParts.length}. Campaign: ${String(template.title || '').slice(0, 120)}. Brief: ${String(template.description || '').slice(0, 300)}. Tags: ${String(template.tags || '').slice(0, 200)}.`
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+          const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }], generationConfig: { temperature: 0.3, maxOutputTokens: 700, responseMimeType: 'application/json' } }),
           })
@@ -300,6 +306,7 @@ function inspirationSuggestionApi(apiKey, apifyToken) {
             palette: Array.isArray(suggestion.palette) ? suggestion.palette.filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '')).slice(0, 5).map((color) => ({ name: String(color.name || '').slice(0, 40), hex: color.hex.toUpperCase() })) : [],
             evidenceCount: evidence.length,
             evidenceSource: 'Apify Facebook Posts Scraper',
+            model: selectedModel,
           }
           response.statusCode = 200
           response.end(JSON.stringify(result))
@@ -323,7 +330,8 @@ function replyAssistantApi(apiKey) {
         try {
           let rawBody = ''
           for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 12_000) throw new Error('Reply context is too large.') }
-          const { template, activity, instruction = '' } = JSON.parse(rawBody || '{}')
+          const { template, activity, instruction = '', model: requestedModel } = JSON.parse(rawBody || '{}')
+          const selectedModel = resolveTextModel(requestedModel)
           if (!activity || typeof activity.message !== 'string' || !activity.message.trim()) { response.statusCode = 400; throw new Error('Select an activity item with text before drafting a reply.') }
           const style = template?.styleVault || {}
           const systemPrompt = [
@@ -333,7 +341,7 @@ function replyAssistantApi(apiKey) {
             `Brand: ${template?.title || 'Technergy campaign'}; voice: ${style.voice || template?.tone || 'Clear, human, and specific.'}; preferred phrases: ${style.preferredPhrases || 'None'}; avoid: ${style.avoidList || 'None'}.`,
           ].join(' ')
           const context = [`Activity author: ${String(activity.author || 'Unknown').slice(0, 120)}`, `Post: ${String(activity.postMessage || '').slice(0, 1200)}`, `Comment or tagged post: ${activity.message.slice(0, 1800)}`, `Reply goal from user: ${String(instruction).slice(0, 800) || 'Write an appropriate, helpful response.'}`].join('\n')
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+          const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents: [{ role: 'user', parts: [{ text: context }] }], generationConfig: { temperature: 0.55, maxOutputTokens: 220 } }),
           })
@@ -342,7 +350,7 @@ function replyAssistantApi(apiKey) {
           const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim()
           if (!text) throw new Error('The reply assistant returned an empty draft. Try again.')
           response.statusCode = 200
-          response.end(JSON.stringify({ text: text.slice(0, 2000), model: 'gemini-3.5-flash-lite' }))
+          response.end(JSON.stringify({ text: text.slice(0, 2000), model: selectedModel }))
         } catch (error) {
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Reply drafting failed.' }))
@@ -363,7 +371,8 @@ function brandPaletteApi(apiKey) {
         try {
           let rawBody = ''
           for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 4_000_000) throw new Error('The palette reference image is too large.') }
-          const { idea = '', researchContext = '', logoImage, referenceImage } = JSON.parse(rawBody || '{}')
+          const { idea = '', researchContext = '', logoImage, referenceImage, model: requestedModel } = JSON.parse(rawBody || '{}')
+          const selectedModel = resolveTextModel(requestedModel)
           if (!String(idea).trim() && !logoImage?.data && !referenceImage?.data) { response.statusCode = 400; throw new Error('Upload a logo or sample image, or add a short brand idea.') }
           const parts = [{ text: `You are a brand strategist and visual identity analyst. Analyze the attached LOGO first: identify its visible colors, visual style, likely industry cues, and personality. Use the sample image only as a secondary visual reference. Create a practical social content brand kit with a 4-5 color palette; preserve recognizable logo colors, add complementary neutral/support colors, and keep contrast usable. Infer likely audience and brand category from the logo and context, but clearly avoid claiming facts about the company that are not visible or provided. Use your general knowledge to recommend current, appropriate visual conventions for that category and audience; do not claim live web research or current trend data. Return JSON only: {"palette":[{"name":"...","hex":"#RRGGBB","role":"Primary|Secondary|Accent|Background|Text"}],"visualStyle":"one concise sentence","brandRead":"one short sentence on inferred visual character/category","audienceFit":"one short sentence explaining who this direction suits"}. Brand or campaign description: ${String(idea).slice(0, 500) || 'Infer from the logo and images.'} Audience or region context: ${String(researchContext).slice(0, 300) || 'Infer cautiously; use a broadly suitable direction.'}` }]
           const addImage = (image, label) => {
@@ -373,7 +382,7 @@ function brandPaletteApi(apiKey) {
           }
           addImage(logoImage, 'brand logo')
           addImage(referenceImage, 'sample image')
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+          const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json' } }),
           })
@@ -398,7 +407,7 @@ function brandPaletteApi(apiKey) {
           const palette = (Array.isArray(parsed.palette) ? parsed.palette : []).filter((color) => /^#[0-9a-f]{6}$/i.test(color?.hex || '') && typeof color.name === 'string').slice(0, 5).map((color) => ({ name: color.name.slice(0, 40), hex: color.hex.toUpperCase(), role: String(color.role || '').slice(0, 24) }))
           if (palette.length < 3) throw new Error('The palette suggestion was incomplete. Try another description or sample image.')
           response.statusCode = 200
-          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), brandRead: String(parsed.brandRead || '').slice(0, 240), audienceFit: String(parsed.audienceFit || '').slice(0, 240), model: 'gemini-3.5-flash-lite' }))
+          response.end(JSON.stringify({ palette, visualStyle: String(parsed.visualStyle || '').slice(0, 300), brandRead: String(parsed.brandRead || '').slice(0, 240), audienceFit: String(parsed.audienceFit || '').slice(0, 240), model: selectedModel }))
         } catch (error) {
           if (response.statusCode < 400) response.statusCode = 500
           response.end(JSON.stringify({ error: error.message || 'Palette suggestion failed.' }))
@@ -419,7 +428,8 @@ function brandLinkSuggestionApi(apiKey) {
         try {
           let rawBody = ''
           for await (const chunk of request) { rawBody += chunk; if (rawBody.length > 4_000_000) throw new Error('Brand link request is too large.') }
-          const { url: rawUrl, idea = '', researchContext = '', logoImage, referenceImage, template = {} } = JSON.parse(rawBody || '{}')
+          const { url: rawUrl, idea = '', researchContext = '', logoImage, referenceImage, template = {}, model: requestedModel } = JSON.parse(rawBody || '{}')
+          const selectedModel = resolveTextModel(requestedModel)
           let brandUrl
           try { brandUrl = new URL(String(rawUrl || '')) } catch { response.statusCode = 400; throw new Error('Enter a valid brand link.') }
           if (!['http:', 'https:'].includes(brandUrl.protocol) || !brandUrl.hostname.includes('.')) { response.statusCode = 400; throw new Error('Use a public http or https website or social profile link.') }
@@ -432,7 +442,7 @@ function brandLinkSuggestionApi(apiKey) {
             if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType) || image.data.length > 2_800_000) { response.statusCode = 400; throw new Error(`Use a PNG, JPG, or WEBP ${label} under 2 MB.`) }
             parts.push({ text: `Attached ${label}; use it as a visual source for the brand kit.` }, { inline_data: { mime_type: image.mimeType, data: image.data } })
           }
-          const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+          const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.25, maxOutputTokens: 700, responseMimeType: 'application/json' } }),
           })
@@ -469,6 +479,7 @@ function brandLinkSuggestionApi(apiKey) {
           result.audienceFit = String(suggestion.audienceContext || '').slice(0, 240)
           result.source = website.observedColors.length >= 3 ? 'website-css' : 'website-content'
           result.observedColors = website.observedColors
+          result.model = selectedModel
           response.statusCode = 200
           response.end(JSON.stringify(result))
         } catch (error) {
@@ -600,7 +611,7 @@ function providerStatusApi(apiKey) {
           return
         }
         response.statusCode = 200
-        response.end(JSON.stringify({ providers: [{ id: 'google', name: 'Google Gemini', connected: Boolean(apiKey), models: apiKey ? ['gemini-3.5-flash-lite', 'gemini-omni-1.2-flash', 'gemini-3.1-flash-image'] : [] }] }))
+        response.end(JSON.stringify({ providers: [{ id: 'google', name: 'Google Gemini', connected: Boolean(apiKey), models: apiKey ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-omni-1.2-flash', 'gemini-3.1-flash-image'] : [] }] }))
       })
     },
   }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Bot, ExternalLink, LoaderCircle, MessageSquareText, Plus, Send, Sparkles, UserRound, X } from 'lucide-react';
+import { getSelectedTextModel } from '../lib/aiProvider';
 
 const INSPIRATION_ELEMENT_LABELS = {
   'visual-style': 'Visual style', colors: 'Colors', composition: 'Composition', typography: 'Typography',
@@ -76,6 +77,7 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
         history: modeHistory,
         maxOutputTokens: outputTokenLimit,
         generationMode,
+        model: getSelectedTextModel(),
       });
       const response = await fetch('/api/idea-board', {
         method: 'POST',

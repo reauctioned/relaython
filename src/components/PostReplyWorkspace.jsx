@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bot, Clock3, ExternalLink, LoaderCircle, MessageCircleReply, RefreshCw, Send, Trash2, Youtube } from 'lucide-react';
+import { getSelectedTextModel } from '../lib/aiProvider';
 
 function defaultSchedule() {
   const date = new Date(Date.now() + 30 * 60 * 1000);
@@ -104,7 +105,7 @@ export default function PostReplyWorkspace({ template, onUpdate, onConnect }) {
         postMessage: String(selected.postMessage || selected.videoTitle || '').slice(0, 1200),
         message: String(selected.message || '').slice(0, 1800),
       };
-      const response = await fetch('/api/reply-assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ template: compactTemplate, activity: compactActivity, instruction: replyInstruction.slice(0, 800) }) });
+      const response = await fetch('/api/reply-assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ template: compactTemplate, activity: compactActivity, instruction: replyInstruction.slice(0, 800), model: getSelectedTextModel() }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not draft a reply.');
       setMessage(result.text || '');

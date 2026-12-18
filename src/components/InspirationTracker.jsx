@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, ExternalLink, GripVertical, Link2, LoaderCircle, Plus, Radar, Trash2 } from 'lucide-react';
+import { getSelectedTextModel } from '../lib/aiProvider';
 
 const PRIORITIES = [
   { id: 'primary', label: 'Primary', note: 'Strongest reference' },
@@ -46,7 +47,7 @@ export default function InspirationTracker({ template, onUpdate, onOpenIdeas }) 
       try {
         const response = await fetch('/api/inspiration-suggest', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({ url: parsed.href, template: { title: template.title, description: template.description, tags: template.tags } }),
+          body: JSON.stringify({ url: parsed.href, template: { title: template.title, description: template.description, tags: template.tags }, model: getSelectedTextModel() }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not suggest reference details.');

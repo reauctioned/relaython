@@ -2,6 +2,7 @@ import { readImageAsset, readVideoAsset, storeImageAsset, storeVideoAsset } from
 import { convertToPng, createLocalSample } from './localImageSample';
 import { loadTemplateBrandInputs } from './brandAssets';
 import { getLocalVideoSceneSettings, renderLocalSample, renderHtmlMp4 } from './localVideoSample';
+import { getSelectedTextModel } from './aiProvider';
 
 const RATES = { '360p': 0.023, '720p': 0.07, '1080p': 0.104 };
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -148,7 +149,7 @@ async function prepareCampaign(template, slotAt, onProgress) {
     const compactInspirations = (template.inspirationReferences || []).slice(0, 12).map(({ id, label, url, included, priority, influence, elements, notes }) => ({ id, label, url, included, priority, influence, elements, notes }));
     const scriptResponse = await fetch('/api/idea-board', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: campaignContext, template: compactScriptTemplate, inspirationReferences: compactInspirations, history: [], maxOutputTokens: imageCampaign ? 900 : 1800, generationMode: imageCampaign ? 'image' : 'video' }),
+      body: JSON.stringify({ prompt: campaignContext, template: compactScriptTemplate, inspirationReferences: compactInspirations, history: [], maxOutputTokens: imageCampaign ? 900 : 1800, generationMode: imageCampaign ? 'image' : 'video', model: getSelectedTextModel() }),
     });
     scriptResult = await readJson(scriptResponse);
     if (!scriptResponse.ok || !scriptResult.text) throw new Error(scriptResult.error || 'Could not prepare the scheduled campaign script.');

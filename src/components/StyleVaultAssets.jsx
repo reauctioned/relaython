@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Link2, LoaderCircle, Palette, Trash2, Upload } from 'lucide-react';
 import { readImageAsset, storeImageAsset } from '../lib/mediaAssets';
 import { loadTemplateBrandInputs } from '../lib/brandAssets';
+import { getSelectedTextModel } from '../lib/aiProvider';
 
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 
@@ -75,7 +76,7 @@ export default function StyleVaultAssets({ template, onUpdate }) {
       try {
         const reference = style.referenceImageAssetId ? (await loadTemplateBrandInputs({ styleVault: { referenceImageAssetId: style.referenceImageAssetId } }))[0] : null;
         const logo = style.logoAssetId ? (await loadTemplateBrandInputs({ styleVault: { logoAssetId: style.logoAssetId } }))[0] : null;
-        const response = await fetch('/api/brand-link-suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ url: parsed.href, idea, researchContext, logoImage: logo, referenceImage: reference, template: { title: template.title, description: template.description, tags: template.tags } }) });
+        const response = await fetch('/api/brand-link-suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ url: parsed.href, idea, researchContext, logoImage: logo, referenceImage: reference, template: { title: template.title, description: template.description, tags: template.tags }, model: getSelectedTextModel() }) });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not suggest brand details.');
         setIdea((current) => current.trim() || result.brandDescription || '');
@@ -125,7 +126,7 @@ export default function StyleVaultAssets({ template, onUpdate }) {
     try {
       const reference = style.referenceImageAssetId ? (await loadTemplateBrandInputs({ styleVault: { referenceImageAssetId: style.referenceImageAssetId } }))[0] : null;
       const logo = style.logoAssetId ? (await loadTemplateBrandInputs({ styleVault: { logoAssetId: style.logoAssetId } }))[0] : null;
-      const response = await fetch('/api/brand-palette', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idea: idea.trim(), logoImage: logo, referenceImage: reference, researchContext: researchContext.trim(), brandUrl: brandUrl.trim() }) });
+      const response = await fetch('/api/brand-palette', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idea: idea.trim(), logoImage: logo, referenceImage: reference, researchContext: researchContext.trim(), brandUrl: brandUrl.trim(), model: getSelectedTextModel() }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not suggest a palette.');
       setSuggestion(result);

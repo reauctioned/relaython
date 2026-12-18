@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock3, ExternalLink, Film, Image as ImageIcon, Search, ScrollText } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock3, DollarSign, ExternalLink, Film, Image as ImageIcon, Search, ScrollText } from 'lucide-react';
 
 const CHANNEL_LABELS = {
   'instagram-reels': 'Instagram Reels',
@@ -19,13 +19,24 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? 'Time unavailable' : date.toLocaleString();
 }
 
+function demoGenerationEntries() {
+  const now = new Date();
+  const firstDate = new Date(now.getFullYear(), now.getMonth(), Math.max(1, now.getDate() - 8), 10, 15).toISOString();
+  const secondDate = new Date(now.getFullYear(), now.getMonth(), Math.max(1, now.getDate() - 3), 14, 30).toISOString();
+  const demoTemplate = { id: 'demo-sample', code: 'DEMO', title: 'Illustrative campaign' };
+  return [
+    { id: 'demo-image-cost', template: demoTemplate, kind: 'generation', title: 'Demo image generated', status: 'completed', timestamp: firstDate, channels: ['image-post'], model: 'Gemini image AI · demo entry', resolution: '1K', cost: 0.07, demo: true, detail: 'Illustrative demo record only; this was not generated and is not a real charge.' },
+    { id: 'demo-video-cost', template: demoTemplate, kind: 'generation', title: 'Demo video generated', status: 'completed', timestamp: secondDate, channels: ['facebook-reels'], model: 'Gemini video AI · demo entry', duration: 18, resolution: '720p', cost: 1.26, demo: true, detail: 'Illustrative demo record only; this was not generated and is not a real charge.' },
+  ];
+}
+
 export default function CampaignActivityLog({ templates }) {
   const [filter, setFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
   const [templateFilter, setTemplateFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const entries = useMemo(() => templates.flatMap((template) => {
+  const entries = useMemo(() => [...templates.flatMap((template) => {
     const events = [];
     const jobs = template.videoEvents?.length ? template.videoEvents : (template.videoJob ? [template.videoJob] : []);
     for (const job of jobs) if (job?.createdAt) events.push({
@@ -105,7 +116,16 @@ export default function CampaignActivityLog({ templates }) {
       model: `${run.mode || 'manual'} mode`,
     });
     return events;
-  }).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)), [templates]);
+  }), ...demoGenerationEntries()].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)), [templates]);
+  const now = new Date();
+  const currentMonthEntries = entries.filter((entry) => {
+    const date = new Date(entry.timestamp);
+    return entry.kind === 'generation' && entry.status === 'completed' && date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
+  });
+  const actualMonthEntries = currentMonthEntries.filter((entry) => !entry.demo);
+  const demoMonthEntries = currentMonthEntries.filter((entry) => entry.demo);
+  const sumCost = (items) => items.reduce((sum, entry) => sum + (Number(entry.cost) || 0), 0);
+  const monthName = now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   const visible = entries.filter((entry) => {
     if (filter !== 'all' && entry.status !== filter) return false;
     if (kindFilter !== 'all' && entry.kind !== kindFilter) return false;
@@ -136,6 +156,16 @@ export default function CampaignActivityLog({ templates }) {
           <label className="text-[10px] text-white/45">Date range<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#1F1F1F] px-2 text-xs text-white focus:border-[#10B981] focus:outline-none"><option value="all">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
           <button type="button" onClick={resetFilters} className="self-end rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/60 hover:bg-white/5">Reset</button>
         </div>
+      </section>
+
+      <section aria-label="Monthly generation costs" className="space-y-3 rounded-2xl border border-white/10 bg-[#262626] p-5 shadow-lg">
+        <div><h2 className="flex items-center gap-2 text-sm font-semibold"><DollarSign className="h-4 w-4 text-[#10B981]" />Generation costs · {monthName}</h2><p className="mt-1 text-xs text-white/45">Recorded estimates across all campaigns. Provider billing may differ from these estimates.</p></div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <article className="rounded-xl border border-white/5 bg-[#1F1F1F] p-4"><p className="text-[9px] font-semibold uppercase tracking-wide text-white/40">Actual recorded spend</p><p className="mt-2 text-2xl font-bold text-white/85">${sumCost(actualMonthEntries).toFixed(2)}</p><p className="mt-1 text-[10px] text-white/35">{actualMonthEntries.length} completed generation{actualMonthEntries.length === 1 ? '' : 's'} this month</p></article>
+          <article className="rounded-xl border border-white/5 bg-[#1F1F1F] p-4"><p className="text-[9px] font-semibold uppercase tracking-wide text-white/40">Images · actual</p><p className="mt-2 text-2xl font-bold text-white/85">${sumCost(actualMonthEntries.filter((entry) => entry.channels.includes('image-post'))).toFixed(2)}</p><p className="mt-1 text-[10px] text-white/35">Completed image generations</p></article>
+          <article className="rounded-xl border border-white/5 bg-[#1F1F1F] p-4"><p className="text-[9px] font-semibold uppercase tracking-wide text-white/40">Videos · actual</p><p className="mt-2 text-2xl font-bold text-white/85">${sumCost(actualMonthEntries.filter((entry) => !entry.channels.includes('image-post'))).toFixed(2)}</p><p className="mt-1 text-[10px] text-white/35">Completed video generations</p></article>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#ffd34d]/15 bg-[#ffd34d]/[0.04] px-3 py-2.5"><div><p className="text-[10px] font-semibold text-[#ffe59a]">Demo examples · not real charges</p><p className="mt-1 text-[9px] text-white/40">A sample image at $0.07 and an 18-second video at $1.26 are included below to demonstrate cost logging.</p></div><p className="font-mono text-sm font-bold text-[#ffe59a]">${sumCost(demoMonthEntries).toFixed(2)}</p></div>
       </section>
 
       <section className="overflow-hidden rounded-2xl border border-white/10 bg-[#262626] shadow-lg"><div className="flex items-center justify-between border-b border-white/10 px-5 py-4"><div className="flex items-center gap-2 text-sm font-semibold"><ScrollText className="h-4 w-4 text-[#10B981]" />Activity history</div><span className="text-[10px] text-white/40">{visible.length} of {entries.length} {entries.length === 1 ? 'event' : 'events'}</span></div>
