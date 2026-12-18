@@ -5,7 +5,7 @@ const TOUR_STEPS = [
   { title: 'Home', description: 'Start a campaign here or return to recent and scheduled templates.', icon: Home, page: 'home' },
   { title: 'Templates', description: 'Each template keeps a campaign’s brand, drafts, settings, and history together. Search, sort, group, or duplicate templates here.', icon: Layers, page: 'templates' },
   { title: 'Social Accounts', description: 'Connect and manage Facebook Pages and YouTube. Page access is used for publishing and available insights.', icon: UsersRound, page: 'oauth' },
-  { title: 'Brand Vault', description: 'Save brand voice, colors, a logo, and sample artwork. These details guide script and media generation.', icon: ShieldCheck, page: 'general' },
+  { title: 'Brand Vault', description: 'Save brand voice, visual style, colors, reference links, and brand assets. These details guide script and media generation.', icon: ShieldCheck, page: 'vault' },
   { title: 'Trend Tracker', description: 'Review current Google Trends searches by region, select useful topics, and add a brand response angle.', icon: Radar, page: 'trends' },
   { title: 'Inspiration Tracker', description: 'Save references, set their influence, and carry selected creative cues into a campaign brief.', icon: Hand, page: 'inspiration' },
   { title: 'Idea Board', description: 'Draft or refine a video script or image concept with the campaign’s brand and research context.', icon: Sparkles, page: 'ideas' },
