@@ -1102,7 +1102,14 @@ export default function App() {
 
             {workspaceTab === 'inspiration' && <InspirationTracker template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenIdeas={() => setWorkspaceTab('ideas')} />}
 
-            {workspaceTab === 'insights' && <InsightsDashboard template={selectedTemplate} onReconnect={() => setWorkspaceTab('oauth')} />}
+            {workspaceTab === 'insights' && <InsightsDashboard template={selectedTemplate} onReconnect={() => setWorkspaceTab('oauth')} onUseCompetitorBaseline={(post) => {
+              const caption = String(post.caption || '').trim();
+              const hashtags = [...new Set(caption.match(/#[\p{L}\p{N}_]+/gu) || [])];
+              const referenceName = post.sourceReferenceName || post.pageName || 'the competitor Page';
+              const baselinePrompt = `Use this fetched public Facebook post as a creative baseline for an original campaign post. Do not copy its wording, claim affiliation, or reuse distinctive creative. Study the caption structure, hook, tone, pacing, CTA, and hashtag pattern, then create a new post for this campaign with a similar structural rhythm and our own brand voice. Reuse a hashtag only if it directly fits our campaign or an active trend keyword; otherwise suggest relevant alternatives.\n\nReference account: ${referenceName}\nReference caption: ${caption || '(No caption was returned; use available post format and engagement context only.)'}\nReference hashtags: ${hashtags.length ? hashtags.join(' ') : 'None'}\nPost format: ${post.isVideo ? 'Video' : 'Image or text'}\nViews: ${post.views ?? 'Unavailable'}; interactions: ${Number(post.reactions || 0) + Number(post.comments || 0) + Number(post.shares || 0)}`;
+              updateSelectedTemplate({ ideaBoard: { ...(selectedTemplate.ideaBoard || {}), pendingPrompt: baselinePrompt } });
+              setWorkspaceTab('ideas');
+            }} />}
 
             {workspaceTab === 'modes' && <OperationalModes template={selectedTemplate} onUpdate={updateSelectedTemplate} onOpenReview={() => setWorkspaceTab('preview')} onConnectSocials={() => setWorkspaceTab('oauth')} automationRun={automationRuns[selectedTemplate.id]} />}
 

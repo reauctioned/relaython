@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, Bot, ExternalLink, LoaderCircle, MessageSquareText, Plus, Send, Sparkles, UserRound, X } from 'lucide-react';
 
 const INSPIRATION_ELEMENT_LABELS = {
@@ -7,7 +7,7 @@ const INSPIRATION_ELEMENT_LABELS = {
 };
 
 export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspiration }) {
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() => template.ideaBoard?.pendingPrompt || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [maxOutputTokens, setMaxOutputTokens] = useState(700);
@@ -16,6 +16,12 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
   const outputTokenLimit = generationMode === 'video' ? Math.max(300, Math.min(2300, maxOutputTokens)) : Math.min(1400, Math.max(300, maxOutputTokens));
   const messages = template.ideaBoard?.messages || [];
   const script = template.ideaBoard?.script || '';
+  useEffect(() => {
+    const pendingPrompt = template.ideaBoard?.pendingPrompt;
+    if (!pendingPrompt) return;
+    setPrompt(pendingPrompt);
+    onUpdate({ ideaBoard: { ...template.ideaBoard, pendingPrompt: '' } });
+  }, [template.id, template.ideaBoard?.pendingPrompt]);
   const activeInspirations = (template.inspirationReferences || [])
     .filter((reference) => reference?.included !== false && Number(reference?.influence ?? 50) > 0 && (reference?.elements?.length ?? 1) > 0)
     .map((reference, index) => ({ ...reference, order: index + 1, influence: Number(reference.influence ?? 50), elements: reference.elements?.length ? reference.elements : ['visual-style'] }));
