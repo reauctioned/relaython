@@ -89,6 +89,8 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
       onUpdate({ ideaBoard: {
         ...template.ideaBoard,
         script: result.text,
+        scriptUpdatedAt: new Date().toISOString(),
+        calendarAt: null,
         usage: result.usage,
         model: result.model,
         generationMode,
@@ -102,7 +104,7 @@ export default function IdeaBoard({ template, onUpdate, onContinue, onOpenInspir
     }
   };
 
-  const clearConversation = () => onUpdate({ ideaBoard: { messages: [], script: '', usage: null, model: null, generationMode } });
+  const clearConversation = () => onUpdate({ ideaBoard: { messages: [], script: '', scriptUpdatedAt: null, calendarAt: null, usage: null, model: null, generationMode } });
   const addKeyword = () => {
     const keyword = keywordInput.trim().slice(0, 80);
     if (!keyword || (template.trendKeywords || []).some((item) => item.toLocaleLowerCase() === keyword.toLocaleLowerCase())) return;

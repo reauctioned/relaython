@@ -34,6 +34,7 @@ import {
   Shield,
   Search,
   Clock3,
+  CalendarDays,
 } from 'lucide-react';
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
@@ -42,6 +43,7 @@ import PostReplyWorkspace from './components/PostReplyWorkspace';
 import AIProviders from './components/AIProviders';
 import CampaignMediaReview from './components/CampaignMediaReview';
 import CampaignActivityLog from './components/CampaignActivityLog';
+import ContentCalendar from './components/ContentCalendar';
 import MetaConnections from './components/MetaConnections';
 import TrendRadar from './components/TrendRadar';
 import InspirationTracker from './components/InspirationTracker';
@@ -341,6 +343,10 @@ export default function App() {
     setTemplates((prev) =>
       prev.map((t) => (t.id === selectedTemplateId ? { ...t, ...updates } : t))
     );
+  };
+
+  const updateTemplateById = (templateId, updates) => {
+    setTemplates((prev) => prev.map((template) => template.id === templateId ? { ...template, ...updates } : template));
   };
 
   const openGroupEditor = (group = null) => {
@@ -682,6 +688,7 @@ export default function App() {
               <div className="space-y-1">
                 {[
                   { id: 'home', label: 'Home', icon: Home },
+                  { id: 'calendar', label: 'Content Calendar', icon: CalendarDays },
                   { id: 'templates', label: 'Templates', icon: Layers },
                   { id: 'logs', label: 'Logs', icon: ScrollText },
                   { id: 'ai-providers', label: 'AI Providers', icon: KeyRound },
@@ -732,6 +739,8 @@ export default function App() {
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 text-white/60 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
+
+                <button type="button" onClick={() => { navigateTo('calendar'); closeSidebarOnMobile(); }} className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${activeNav === 'calendar' ? 'bg-white/10 text-white' : 'text-white/60 hover:bg-white/5 hover:text-white'}`}><CalendarDays className="h-4 w-4" />Content Calendar</button>
 
                 {/* Grouped Workspace Navigation */}
                 <div className="space-y-2">
@@ -808,6 +817,8 @@ export default function App() {
         {!selectedTemplate ? (
           activeNav === 'ai-providers' ? (
           <AIProviders />
+          ) : activeNav === 'calendar' ? (
+          <ContentCalendar templates={templates} onUpdateTemplate={updateTemplateById} automationRuns={automationRuns} onOpenTemplate={(templateId) => { setActiveNav('templates'); setSelectedTemplateId(templateId); setWorkspaceTab('general'); }} />
           ) : activeNav === 'home' ? (
           <main className="flex-1 px-6 sm:px-10 py-8 max-w-6xl space-y-8">
             <div className="space-y-2">
