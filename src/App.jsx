@@ -35,6 +35,7 @@ import {
   Search,
   Clock3,
   CalendarDays,
+  CircleHelp,
 } from 'lucide-react';
 import IdeaBoard from './components/IdeaBoard';
 import VideoWorkspace from './components/VideoWorkspace';
@@ -50,6 +51,7 @@ import InspirationTracker from './components/InspirationTracker';
 import OperationalModes from './components/OperationalModes';
 import InsightsDashboard from './components/InsightsDashboard';
 import StyleVaultAssets from './components/StyleVaultAssets';
+import OnboardingGuide, { TOUR_STEPS } from './components/OnboardingGuide';
 import { processScheduledCampaign, processScheduledReplies } from './lib/scheduledAutomation';
 import { cloneTemplateMediaAssets, deleteTemplateMediaAssets } from './lib/mediaAssets';
 
@@ -63,6 +65,7 @@ const TONES = [
 const TEMPLATE_STORAGE_KEY = 'technergy.templates.v1';
 const TEAM_STORAGE_KEY = 'technergy.team.v1';
 const TEMPLATE_GROUPS_STORAGE_KEY = 'technergy.template-groups.v1';
+const ONBOARDING_STORAGE_KEY = 'technergy.onboarding.v1';
 const ACCESS_LEVELS = ['Viewer', 'Editor', 'Manager'];
 const GROUP_COLORS = [
   { id: 'emerald', label: 'Emerald', value: '#10B981' },
@@ -89,6 +92,15 @@ function loadTemplateGroups() {
     return Array.isArray(groups) ? groups.filter((group) => group && typeof group.name === 'string' && Array.isArray(group.templateIds)) : [];
   } catch {
     return [];
+  }
+}
+
+function loadOnboardingState() {
+  try {
+    const saved = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
+    return { open: saved !== 'complete', stage: saved === 'connect' ? 'connect' : 'welcome', tourStep: 0 };
+  } catch {
+    return { open: true, stage: 'welcome', tourStep: 0 };
   }
 }
 
@@ -134,6 +146,7 @@ export default function App() {
   const templateSearchInputRef = useRef(null);
 
   const [templates, setTemplates] = useState(loadTemplates);
+  const [onboarding, setOnboarding] = useState(loadOnboardingState);
   const [templateGroups, setTemplateGroups] = useState(loadTemplateGroups);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState(null);
@@ -533,6 +546,52 @@ export default function App() {
     setWorkspaceTab('general');
   };
 
+  const saveOnboardingStage = (stage) => {
+    try {
+      if (stage === 'complete') window.localStorage.setItem(ONBOARDING_STORAGE_KEY, 'complete');
+      else if (stage === 'connect') window.localStorage.setItem(ONBOARDING_STORAGE_KEY, 'connect');
+      else window.localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+    } catch (error) {
+      console.warn('Unable to save onboarding progress.', error);
+    }
+  };
+
+  const finishOnboarding = () => {
+    saveOnboardingStage('complete');
+    setOnboarding((current) => ({ ...current, open: false, stage: 'complete' }));
+  };
+
+  const startProductTour = () => {
+    saveOnboardingStage('tour');
+    setOnboarding({ open: true, stage: 'tour', tourStep: 0 });
+    navigateToTourStep(0);
+  };
+
+  const navigateToTourStep = (index) => {
+    const step = TOUR_STEPS[index];
+    if (!step) return;
+    setOnboarding((current) => ({ ...current, tourStep: index }));
+    if (['home', 'templates', 'calendar'].includes(step.page)) {
+      navigateTo(step.page);
+      return;
+    }
+    setActiveNav('templates');
+    setSelectedTemplateId(templates[0]?.id || null);
+    setWorkspaceTab(step.page);
+  };
+
+  const openSocialAccounts = () => {
+    saveOnboardingStage('connect');
+    setOnboarding((current) => ({ ...current, open: false, stage: 'connect' }));
+    setActiveNav('templates');
+    setSelectedTemplateId(templates[0]?.id || null);
+    setWorkspaceTab('oauth');
+  };
+
+  const reopenOnboarding = () => {
+    setOnboarding({ open: true, stage: 'welcome', tourStep: 0 });
+  };
+
   const closeSidebarOnMobile = () => {
     if (window.matchMedia('(max-width: 767px)').matches) setSidebarOpen(false);
   };
@@ -624,6 +683,10 @@ export default function App() {
       {/* Top Bar */}
       <header className="h-14 border-b border-white/10 bg-[#1F1F1F] px-4 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-3">
+          <button type="button" onClick={reopenOnboarding} aria-label="Open onboarding and product tour" title="Getting started and product tour" className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-white/65 transition-colors hover:bg-white/10 hover:text-white">
+            <CircleHelp className="h-4 w-4" />
+            <span className="hidden sm:inline">Tour</span>
+          </button>
           <button
             onClick={() => setSidebarOpen((s) => !s)}
             className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors"
@@ -1285,6 +1348,17 @@ export default function App() {
           </form>
         </div>
       )}
+      <OnboardingGuide
+        open={onboarding.open}
+        stage={onboarding.stage}
+        tourStep={onboarding.tourStep}
+        onStartTour={startProductTour}
+        onSkip={finishOnboarding}
+        onOpenConnections={openSocialAccounts}
+        onTourStep={(tourStep) => setOnboarding((current) => ({ ...current, tourStep }))}
+        onFinishTour={finishOnboarding}
+        onNavigateTour={navigateToTourStep}
+      />
     </div>
   );
 }
